@@ -6,7 +6,7 @@
   import Badge from './components/Badge.svelte';
   import Findings from './components/Findings.svelte';
   import Signoffs from './components/Signoffs.svelte';
-  import { STATE_LABEL, formatDate, shortSha } from './format.ts';
+  import { STATE_LABEL, formatDate, isComplete, shortSha } from './format.ts';
 
   const PENDING_POLL_MS = 3000;
   const UNAVAILABLE_POLL_MS = 15000;
@@ -51,7 +51,7 @@
     accepting = true;
     notice = null;
     try {
-      apply(await call('acceptRisk', { headSha: view.headSha, justification, dueDate }), 'Risk accepted. The Jira ticket is linked below.');
+      apply(await call('acceptRisk', { headSha: view.headSha, justification, dueDate }), 'Override requested. The Jira ticket is filed; a designated risk officer must approve it before the gate releases.');
     } catch {
       notice = { tone: 'danger', text: 'The request could not be sent. Try again.' };
     } finally {
@@ -77,10 +77,17 @@
 
   /** The merge check's own text, except where it points at this panel. */
   function statusLine(current: Extract<PanelView, { status: 'READY' }>): string {
-    if (current.record.state !== 'SIGNOFF_REQUIRED') return current.check.message;
-    const waiting = current.outstandingSpaceKeys;
-    const total = current.record.verdict.signoffRequirements.length;
-    return `Waiting on ${waiting.length} of ${total} downstream sign-off${total === 1 ? '' : 's'}: ${waiting.join(', ')}. Or accept the risk below.`;
+    const record = current.record;
+    // A block the sign-off counts cannot explain (e.g. an invalid attestation) keeps its own text.
+    if (record.state !== 'SIGNOFF_REQUIRED' || current.check.message.includes('ATTESTATION_INVALID')) return current.check.message;
+    const { signoffRequirements } = record.verdict;
+    const unverified = signoffRequirements.filter((requirement) => requirement.roster.status === 'DEGRADED').map((requirement) => requirement.spaceKey);
+    if (unverified.length > 0) {
+      return `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER. Ownership of ${unverified.join(', ')} could not be verified, so nobody can sign. A risk officer can approve an override.`;
+    }
+    const waiting = signoffRequirements.filter((requirement) => !isComplete(requirement, record.signoffs)).map((requirement) => requirement.spaceKey);
+    const total = signoffRequirements.length;
+    return `${total - waiting.length} of ${total} downstream space${total === 1 ? '' : 's'} signed. Waiting on ${waiting.join(', ')}. Or request an override below.`;
   }
 
   const LIKELIHOOD_TONE = { LOW: 'ok', MEDIUM: 'warn', HIGH: 'danger' } as const;
@@ -175,7 +182,7 @@
           {@const exception = record.exception}
           <section class="card accepted">
             <header class="row">
-              <h2>Risk accepted by {exception.acceptedBy.displayName}</h2>
+              <h2>Risk accepted by {exception.acceptedBy.displayName}, risk officer</h2>
               <button class="link" onclick={() => openExternal(exception.ticket.issueUrl)}>{exception.ticket.issueKey} ↗</button>
             </header>
             <p>“{exception.justification}”</p>

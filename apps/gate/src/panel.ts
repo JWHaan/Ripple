@@ -21,7 +21,6 @@ import {
   parseIsoDate,
   parseRepoUuid,
   parseSpaceKey,
-  parseWorkspaceUuid,
   type AccountId,
   type CallError,
   type PrRef,
@@ -31,9 +30,11 @@ import {
 } from '@ripple/contracts';
 import { z } from 'zod';
 import { requestAcceptRisk, requestSignoff, type ActionError } from './actions.ts';
+import { workspaceFromContext } from './context.ts';
 import { appendAudit, evaluateHead } from './intake.ts';
 import { decide } from './merge-check.ts';
 import type { GateDeps } from './ports.ts';
+import { outstandingSpaceKeys } from './state.ts';
 import {
   MAX_ANALYSIS_ATTEMPTS,
   type GateRecord,
@@ -54,23 +55,18 @@ const contextSchema = z.object({
   workspaceId: z.string().optional(),
   installContext: z.string().optional(),
   extension: z.object({
+    workspace: z.object({ uuid: z.string() }).optional(),
     repository: z.object({ uuid: z.string() }),
     pullRequest: z.object({ id: z.number().int().positive() }),
   }),
 });
 
-/** `ari:cloud:bitbucket::workspace/<uuid>` -> `<uuid>`. */
-function workspaceFromInstallContext(installContext: string | undefined): string {
-  return installContext?.match(/workspace\/(\{?[0-9a-f-]{36}\}?)$/i)?.[1] ?? '';
-}
-
-/** Parses the resolver invocation context. Anything unexpected fails closed. */
+/** Parses the resolver invocation context. Anything unexpected, including no workspace, fails closed. */
 export function panelContextFrom(raw: unknown): Result<PanelContext, 'MALFORMED_CONTEXT'> {
   const parsed = contextSchema.safeParse(raw);
   if (!parsed.success) return err('MALFORMED_CONTEXT');
   const context = parsed.data;
-  const workspaceUuid =
-    parseWorkspaceUuid(context.workspaceId ?? '') ?? parseWorkspaceUuid(workspaceFromInstallContext(context.installContext));
+  const workspaceUuid = workspaceFromContext(context);
   const repoUuid = parseRepoUuid(context.extension.repository.uuid);
   const viewer = parseAccountId(context.accountId);
   if (workspaceUuid === null || repoUuid === null || viewer === null) return err('MALFORMED_CONTEXT');
@@ -116,14 +112,22 @@ interface Loaded {
 
 async function load(deps: GateDeps, context: PanelContext): Promise<Loaded> {
   const intake = await evaluateHead(deps, context.pr);
-  if (intake.kind === 'BITBUCKET_UNAVAILABLE') {
-    return { view: { status: 'UNAVAILABLE', message: `Ripple could not read this pull request from Bitbucket: ${intake.error.message}` }, ready: null };
+  switch (intake.kind) {
+    case 'BITBUCKET_UNAVAILABLE':
+      return { view: { status: 'UNAVAILABLE', message: `Ripple could not read this pull request from Bitbucket: ${intake.error.message}` }, ready: null };
+    case 'NOT_OPEN':
+      return { view: { status: 'NOT_OPEN', prState: intake.snapshot.state }, ready: null };
+    case 'RETARGETED':
+    case 'WRONG_WORKSPACE':
+    case 'NOT_PAIRED':
+      return { view: { status: 'UNAVAILABLE', message: intake.message }, ready: null };
+    case 'EVALUATED':
+      break;
   }
-  if (intake.kind === 'NOT_OPEN') return { view: { status: 'NOT_OPEN', prState: intake.snapshot.state }, ready: null };
 
   const { snapshot, record } = intake;
   const viewer = viewerContext(context.viewer, snapshot, record);
-  const outcome = decide(record);
+  const outcome = decide(record, deps.verifyKeys);
   const view: PanelView = {
     status: 'READY',
     headSha: snapshot.headSha,
@@ -143,11 +147,6 @@ async function load(deps: GateDeps, context: PanelContext): Promise<Loaded> {
   return { view, ready: { snapshot, record, viewer } };
 }
 
-function outstandingSpaceKeys(record: Extract<GateRecord, { state: 'SIGNOFF_REQUIRED' }>): SpaceKey[] {
-  const signed = new Set(record.signoffs.map((signoff) => signoff.spaceKey));
-  return record.verdict.signoffRequirements.map((requirement) => requirement.spaceKey).filter((key) => !signed.has(key));
-}
-
 export async function getPanelView(deps: GateDeps, context: PanelContext): Promise<PanelView> {
   return (await load(deps, context)).view;
 }
@@ -164,11 +163,13 @@ const acceptRiskPayload = z.object({
 });
 
 const REJECTION_MESSAGES: Record<PanelActionRejection, string> = {
-  AUTHOR_CANNOT_SIGN: 'The pull request author cannot sign off on their own change. You can accept the risk instead.',
+  AUTHOR_CANNOT_SIGN: 'The pull request author cannot sign off on their own change. You can request a risk override instead.',
   AUTHOR_UNKNOWN: 'The pull request author is unknown, so sign-off cannot be checked against them.',
-  NOT_ON_ROSTER: 'You are not on the owning team for this space.',
+  NOT_ON_ROSTER: 'You are not among the people who may sign off for this space.',
   SPACE_NOT_REQUIRED: 'This space does not need a sign-off for this commit.',
-  NOT_AUTHORIZED: "Only the pull request author or the lead of the service's Jira space can accept the risk.",
+  UNVERIFIABLE_DOWNSTREAM_OWNER:
+    'The owners of this space could not be verified, so nobody can sign for it. Only a risk override can release this commit, and a risk officer must approve it.',
+  NOT_AUTHORIZED: "Only the pull request author or the lead of the service's Jira space can request a risk override.",
   ANALYSIS_NOT_COMPLETE: 'Analysis for this commit has not finished yet.',
   STALE_HEAD: 'A newer commit was pushed. The panel has been refreshed; review it and try again.',
   WRONG_STATE: 'This pull request is no longer waiting on that action.',

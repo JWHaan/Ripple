@@ -61,7 +61,9 @@ export type SurfaceKind =
   | 'API_CONTRACT'
   | 'AUTH_TOKEN'
   | 'CONFIG_CONTRACT'
-  | 'SHARED_LIBRARY';
+  | 'SHARED_LIBRARY'
+  /** A path ripple.yml itself names as affecting a downstream space. */
+  | 'DECLARED_PATH';
 
 export type DetectionMethod = 'PATH_PATTERN' | 'CONTENT_PATTERN' | 'SPEC_AWARE';
 
@@ -107,15 +109,21 @@ export const MAX_DOWNSTREAM_SPACES = 25;
  * service:
  *   id: auth-service
  *   jiraSpaceKey: PLAT
- * downstream: [MPLAT, MOB, SECOPS]
+ * downstream:
+ *   - MPLAT
+ *   - { space: MOB, approvals: 2, paths: ['api/**'] }
  */
+export const MAX_APPROVALS = 5;
+
 export interface ServiceDeclaration {
   /** Human identifier of the service, from `service.id`. */
   readonly id: string;
   /** Jira space that owns the service, from `service.jiraSpaceKey`. */
   readonly spaceKey: SpaceKey;
-  /** Jira spaces that consume this service; each must sign off on sensitive changes. */
+  /** The downstream spaces THIS change affects; each must sign off. */
   readonly downstream: readonly SpaceKey[];
+  /** How many different people must sign for a space. Absent = 1. */
+  readonly approvals?: Readonly<Record<string, number>> | undefined;
   readonly configPath: string;
   /**
    * Which commit the declaration was read from. The destination branch is preferred so a
@@ -152,7 +160,8 @@ export type RosterDegradedReason =
 
 /**
  * Who may sign for a space. Resolved once, at analysis time, so Gate can authorise a
- * signoff click locally. DEGRADED never means "nobody may sign" and never means "pass".
+ * signoff click locally. DEGRADED means ownership could not be verified: nobody may sign,
+ * and the merge stays blocked unless a risk officer overrides it.
  */
 export type SignoffRoster =
   | { readonly status: 'VERIFIED'; readonly members: readonly [RosterMember, ...RosterMember[]] }
@@ -185,6 +194,8 @@ export interface SignoffRequirement {
   readonly spaceName: string;
   readonly ownership: SpaceOwnership;
   readonly roster: SignoffRoster;
+  /** How many different people must sign. Absent = 1. */
+  readonly approvals?: number | undefined;
 }
 
 export type Likelihood = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -227,6 +238,8 @@ export interface CompleteVerdict extends VerdictBase {
   /** Deterministically derived from `impacted`. Empty = advisory pass. */
   readonly signoffRequirements: readonly SignoffRequirement[];
   readonly narrative: ImpactNarrative;
+  /** Set by Brain when it sends the verdict; Gate refuses a COMPLETE verdict without a valid one. */
+  readonly attestation?: Attestation | undefined;
 }
 
 export interface FailedVerdict extends VerdictBase {
@@ -250,11 +263,17 @@ export const BRAIN_ROUTES = {
   verdict: '/v1/verdict',
   signoff: '/v1/signoff',
   acceptRisk: '/v1/accept-risk',
+  /** The only unsigned route: redeems a one-time pairing code. */
+  pair: '/v1/pair',
+  pairConfirm: '/v1/pair/confirm',
 } as const;
 
 export const GATE_ROUTES = {
   verdict: '/v1/verdict',
   decision: '/v1/decision',
+  status: '/v1/status',
+  ping: '/v1/ping',
+  unpair: '/v1/unpair',
 } as const;
 
 export type BrainRoute = (typeof BRAIN_ROUTES)[keyof typeof BRAIN_ROUTES];
@@ -264,10 +283,20 @@ export type GateRoute = (typeof GATE_ROUTES)[keyof typeof GATE_ROUTES];
 // Gate -> Brain: POST /v1/analyze   (idempotent on `key`)
 // ---------------------------------------------------------------------------
 
+export interface CoAuthors {
+  readonly accountIds: readonly AccountId[];
+  /** Co-authored-by trailers and unlinked commit authors carry no account id, only a name. */
+  readonly names: readonly string[];
+}
+
 export interface PullRequestDescriptor {
   readonly title: string;
   readonly url: string;
   readonly authorAccountId: AccountId | null;
+  /** For display only. */
+  readonly authorDisplayName?: string | undefined;
+  /** Everyone else who wrote commits in the pull request. None of them may sign either. */
+  readonly coAuthors?: CoAuthors | undefined;
   readonly sourceBranch: string;
   readonly destinationBranch: string;
 }
@@ -325,9 +354,7 @@ export interface RiskTicket {
 
 export type SignoffAuthorization =
   /** The signer is on the VERIFIED roster Brain resolved for this space and commit. */
-  | 'ROSTER_MEMBER'
-  /** The roster was DEGRADED; accepted, and flagged in the audit trail. */
-  | 'UNVERIFIED_ROSTER_DEGRADED';
+  'ROSTER_MEMBER';
 
 export type DecisionRejection =
   /** Anti-rubber-stamping: the pull request author may never sign off on their own change. */
@@ -336,11 +363,19 @@ export type DecisionRejection =
   | 'AUTHOR_UNKNOWN'
   | 'NOT_ON_ROSTER'
   | 'SPACE_NOT_REQUIRED'
-  /** Only the pull request author or the lead of the changed service's space may accept risk. */
+  /** Ownership of the space could not be verified, so nobody can sign for it. */
+  | 'UNVERIFIABLE_DOWNSTREAM_OWNER'
+  /** Only an author or the lead of the changed service's space may request an override. */
   | 'NOT_AUTHORIZED'
   | 'ANALYSIS_NOT_COMPLETE'
   | 'STALE_HEAD'
   | 'WRONG_STATE';
+
+/** HMAC over the facts in attest.ts, under the pairing key `keyId`. */
+export interface Attestation {
+  readonly keyId: string;
+  readonly mac: string;
+}
 
 /** A verified decision, pushed from Brain to Gate. */
 export type Decision =
@@ -351,16 +386,18 @@ export type Decision =
       readonly signer: RosterMember;
       readonly authorization: SignoffAuthorization;
       readonly decidedAt: IsoTimestamp;
+      readonly attestation: Attestation;
     }
   | {
       readonly type: 'RISK_ACCEPTED';
       readonly key: AnalysisKey;
       readonly acceptedBy: RosterMember;
-      readonly acceptedAs: 'PR_AUTHOR' | 'SERVICE_LEAD';
+      readonly acceptedAs: 'RISK_OFFICER';
       readonly justification: string;
       readonly dueDate: IsoDate;
       readonly ticket: RiskTicket;
       readonly decidedAt: IsoTimestamp;
+      readonly attestation: Attestation;
     };
 
 /** Gate -> Brain: POST /v1/signoff */
@@ -385,6 +422,8 @@ export interface AcceptRiskRequest {
   readonly actor: RosterMember;
   readonly justification: string;
   readonly dueDate: IsoDate;
+  /** Spaces still unsigned when the request was made. Absent from a Gate older than this field. */
+  readonly outstandingSpaces?: readonly SpaceKey[] | undefined;
 }
 
 export type AcceptRiskResponse =
@@ -395,7 +434,8 @@ export type AcceptRiskResponse =
       readonly ticket: RiskTicket;
       /** false = an earlier request for this commit already created the ticket. */
       readonly created: boolean;
-      readonly gateState: GateDecisionState;
+      /** Filing the request changes nothing at Gate: a risk officer still has to approve it. */
+      readonly gateState: 'SIGNOFF_REQUIRED';
     }
   | { readonly v: ContractVersion; readonly key: AnalysisKey; readonly outcome: 'REJECTED'; readonly reason: DecisionRejection };
 
@@ -425,6 +465,49 @@ export type VerdictPushResponse =
   | { readonly v: ContractVersion; readonly key: AnalysisKey; readonly outcome: 'STALE_SHA' };
 
 // ---------------------------------------------------------------------------
+// Pairing and status
+// ---------------------------------------------------------------------------
+
+/** Gate -> Brain: POST /v1/pair   (unsigned; authenticated by the one-time code) */
+export interface PairRequest {
+  readonly v: ContractVersion;
+  readonly code: string;
+  readonly workspaceUuid: WorkspaceUuid;
+  readonly gateUrl: string;
+}
+export interface PairResponse {
+  readonly v: ContractVersion;
+  readonly keyId: string;
+  readonly secret: string;
+}
+
+/** Gate -> Brain: POST /v1/pair/confirm. Also Brain -> Gate: /v1/ping and /v1/unpair. */
+export interface PairProofRequest {
+  readonly v: ContractVersion;
+  readonly workspaceUuid: WorkspaceUuid;
+  readonly nonce: string;
+}
+/** `proof` is a MAC over the request, so the responder shows it holds the same secret. */
+export interface PairProofResponse {
+  readonly v: ContractVersion;
+  readonly proof: string;
+}
+
+/** Brain -> Gate: POST /v1/status */
+export interface StatusRequest {
+  readonly v: ContractVersion;
+  readonly key: AnalysisKey;
+}
+export interface StatusResponse {
+  readonly v: ContractVersion;
+  readonly key: AnalysisKey;
+  /** false = a newer commit has replaced this one. */
+  readonly current: boolean;
+  readonly state: string;
+  readonly signed: readonly { readonly spaceKey: SpaceKey; readonly signer: RosterMember }[];
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -437,6 +520,8 @@ export type ApiErrorCode =
   | 'ANALYSIS_NOT_FOUND'
   | 'JIRA_FAILED'
   | 'GATE_PUSH_FAILED'
+  | 'NOT_PAIRED'
+  | 'PAIRING_REFUSED'
   | 'INTERNAL';
 
 export const API_ERROR_STATUS = {
@@ -448,6 +533,8 @@ export const API_ERROR_STATUS = {
   ANALYSIS_NOT_FOUND: 404,
   JIRA_FAILED: 502,
   GATE_PUSH_FAILED: 502,
+  NOT_PAIRED: 503,
+  PAIRING_REFUSED: 403,
   INTERNAL: 500,
 } as const satisfies Record<ApiErrorCode, number>;
 

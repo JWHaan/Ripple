@@ -9,6 +9,7 @@ import type {
   AccountId,
   AnalysisErrorCode,
   AnalysisKey,
+  Attestation,
   CommitSha,
   CompleteVerdict,
   DecisionRejection,
@@ -22,7 +23,9 @@ import type {
   RiskTicket,
   RosterMember,
   SignoffAuthorization,
+  SigningKey,
   SpaceKey,
+  WorkspaceUuid,
 } from '@ripple/contracts';
 import { analysisKeyString, prKeyString } from '@ripple/contracts';
 
@@ -39,17 +42,20 @@ export interface DispatchClaim {
 }
 
 // ---------------------------------------------------------------------------
-// Environment (set with `forge variables set`, never committed)
+// Pairing. Stored as a Forge KVS secret; there is no environment fallback.
 // ---------------------------------------------------------------------------
 
-export const GATE_ENV = {
-  /** Brain's web trigger URL, from `forge webtrigger create` in apps/brain. */
-  brainApiUrl: 'RIPPLE_BRAIN_API_URL',
-  /** Current shared secret as `{keyId}:{secret}`. Set with `--encrypt`. */
-  signingKey: 'RIPPLE_SIGNING_KEY',
-  /** Optional previous secret, same format, accepted during rotation. */
-  previousSigningKey: 'RIPPLE_SIGNING_KEY_PREVIOUS',
-} as const;
+/**
+ * PENDING: redeemed a code, not yet confirmed by Brain. Only ping is answered.
+ * ACTIVE: confirmed both ways. Only Brain's unpair (signed by this key) releases it.
+ */
+export interface PairingRecord {
+  readonly status: 'PENDING' | 'ACTIVE';
+  readonly key: SigningKey;
+  readonly workspaceUuid: WorkspaceUuid;
+  readonly brainUrl: string;
+  readonly pairedAt: IsoTimestamp | null;
+}
 
 // ---------------------------------------------------------------------------
 // Forge invocation payloads (as documented; UUIDs arrive wrapped in `{}`)
@@ -170,17 +176,20 @@ export interface SignoffRecord {
   readonly authorization: SignoffAuthorization;
   readonly headSha: CommitSha;
   readonly signedAt: IsoTimestamp;
+  /** Brain's HMAC over this decision. Re-verified at every merge check; a sign-off without a valid one counts for nothing. */
+  readonly attestation: Attestation;
 }
 
 export interface RiskExceptionRecord {
   readonly acceptedBy: RosterMember;
-  readonly acceptedAs: 'PR_AUTHOR' | 'SERVICE_LEAD';
+  readonly acceptedAs: 'RISK_OFFICER';
   readonly justification: string;
   readonly dueDate: IsoDate;
   readonly outstandingSpaces: readonly SpaceKey[];
   readonly ticket: RiskTicket;
   readonly headSha: CommitSha;
   readonly acceptedAt: IsoTimestamp;
+  readonly attestation: Attestation;
 }
 
 interface GateRecordBase {
@@ -260,6 +269,10 @@ interface AuditEventBase {
   readonly pr: PrRef;
   readonly headSha: CommitSha;
   readonly at: IsoTimestamp;
+  /** Key the seal was made under. */
+  readonly keyId: string;
+  /** HMAC over the event without `seal`, under the pairing key. Written once, never edited. */
+  readonly seal: string;
 }
 
 export type AuditEvent =
@@ -293,11 +306,23 @@ export interface PrPointer {
   readonly updatedAt: IsoTimestamp;
 }
 
+export interface DestinationBinding {
+  readonly branch: string;
+}
+
 export const GATE_STORAGE = {
   /** -> PrPointer */
   pointer: (pr: PrRef): string => `pr:${prKeyString(pr)}`,
   /** -> GateRecord */
   record: (key: AnalysisKey): string => `gate:${analysisKeyString(key)}`,
+  /** -> SignoffRecord. Write-once per slot; a space's sign-offs occupy slots 1..approvals+headroom. */
+  signoffSlot: (key: AnalysisKey, spaceKey: SpaceKey, slot: number): string => `signoff:${analysisKeyString(key)}:${spaceKey}:${slot}`,
+  /** -> PairingRecord, stored as a KVS secret. */
+  pairing: 'pairing:v1',
+  /** -> PairingRecord, ACTIVE. Write-once until Jira releases it. */
+  activePairing: 'pairing:v1:active',
+  /** -> DestinationBinding. Write-once per head. */
+  destination: (key: AnalysisKey): string => `dest:${analysisKeyString(key)}`,
   /** -> DispatchClaim. Written once with FAIL_IF_EXISTS; expires after DISPATCH_CLAIM_TTL_SECONDS. */
   claim: (key: AnalysisKey, attempt: number): string => `claim:${analysisKeyString(key)}:${attempt}`,
   /** -> AuditEvent. Sorts chronologically under `auditPrefix`. */

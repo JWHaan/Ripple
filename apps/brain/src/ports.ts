@@ -8,23 +8,59 @@ import type {
   CallError,
   Decision,
   DecisionPushResponse,
+  JiraIssueKey,
+  PairProofRequest,
+  PairProofResponse,
   RiskTicket,
   Result,
   RosterMember,
   SigningKey,
   SpaceKey,
+  StatusRequest,
+  StatusResponse,
   TeamAri,
   TeamRef,
   Verdict,
   VerdictPushResponse,
+  WorkspaceUuid,
 } from '@ripple/contracts';
-import type { AnalysisRecord, JiraCreateIssueRequest, RiskExceptionRecord } from './types.ts';
+import type { AdminSettings } from './ui-contract.ts';
+import type {
+  AnalysisRecord,
+  BrainAuditEvent,
+  ConsentRecord,
+  ConsentTaskRecord,
+  JiraCreateIssueRequest,
+  PairingOffer,
+  PairingPhase,
+  PairingRecord,
+  RiskExceptionRecord,
+} from './types.ts';
 
 export interface BrainStore {
   getAnalysis(key: AnalysisKey): Promise<AnalysisRecord | null>;
   putAnalysis(record: AnalysisRecord): Promise<void>;
+  /** One accepted-risk request per commit. */
   getException(key: AnalysisKey): Promise<RiskExceptionRecord | null>;
   putException(record: RiskExceptionRecord): Promise<void>;
+  /** The same request, found from the Jira issue that carries it. */
+  getRisk(issueKey: JiraIssueKey): Promise<RiskExceptionRecord | null>;
+  putRisk(issueKey: JiraIssueKey, record: RiskExceptionRecord): Promise<void>;
+  getConsentTask(prKey: string, spaceKey: SpaceKey): Promise<ConsentTaskRecord | null>;
+  putConsentTask(record: ConsentTaskRecord): Promise<void>;
+  getConsent(issueKey: JiraIssueKey): Promise<ConsentRecord | null>;
+  putConsent(record: ConsentRecord): Promise<void>;
+  getSettings(): Promise<AdminSettings>;
+  putSettings(settings: AdminSettings): Promise<void>;
+  getPairing(): Promise<PairingRecord | null>;
+  putPairing(record: PairingRecord): Promise<void>;
+  deletePairing(): Promise<void>;
+  getOffer(): Promise<PairingOffer | null>;
+  putOffer(offer: PairingOffer): Promise<void>;
+  deleteOffer(): Promise<void>;
+  /** Writes a marker only if nothing is stored under `name`. `false` = it was already claimed. */
+  claimOnce(name: string): Promise<boolean>;
+  appendAudit(event: BrainAuditEvent): Promise<void>;
 }
 
 export interface JobQueue {
@@ -82,22 +118,36 @@ export interface NarrativeModel {
 }
 
 export interface TicketError {
-  readonly kind: 'NOT_CONFIGURED' | 'FORBIDDEN' | 'FAILED';
+  /** INVALID: Jira refused the fields (HTTP 400), so nothing was created. */
+  readonly kind: 'NOT_CONFIGURED' | 'FORBIDDEN' | 'INVALID' | 'FAILED';
   readonly message: string;
 }
 
-/** Jira issue tracker for accepted-risk tickets. */
-export interface RiskTickets {
-  /** Project and issue type the ticket goes to; an error when Brain is not configured for it. */
-  target(): Result<{ readonly projectKey: string; readonly issueType: string }, TicketError>;
-  /** An existing ticket carrying this idempotency label, if any. */
+/** Creates Jira issues and finds them again by their idempotency label. */
+export interface IssueTracker {
+  /** An existing issue carrying this label that Ripple itself created: anyone can add a label. */
   findByLabel(label: string): Promise<Result<RiskTicket | null, TicketError>>;
   create(issue: JiraCreateIssueRequest): Promise<Result<RiskTicket, TicketError>>;
 }
 
+/** Jira tracker for accepted-risk requests, with the project taken from the admin settings. */
+export interface RiskTickets extends IssueTracker {
+  /** Project and issue type the request goes to; an error when Brain is not configured for it. */
+  /** Display name of `accountId` as Jira's history of this issue records them; null if absent. */
+  actorName(issueKey: JiraIssueKey, accountId: AccountId): Promise<Result<string | null, TicketError>>;
+  target(): Promise<Result<{ readonly projectKey: string; readonly issueType: string }, TicketError>>;
+}
+
+/** Consent tasks are one per (pull request, space), each in that space's own project. */
+export type ConsentTasks = IssueTracker;
+
 export interface GateClient {
   pushVerdict(verdict: Verdict): Promise<Result<VerdictPushResponse, CallError>>;
   pushDecision(decision: Decision): Promise<Result<DecisionPushResponse, CallError>>;
+  status(request: StatusRequest): Promise<Result<StatusResponse, CallError>>;
+  /** Pairing proof: Gate answers with a MAC over the nonce under the pairing key. */
+  ping(request: PairProofRequest): Promise<Result<PairProofResponse, CallError>>;
+  unpair(request: PairProofRequest): Promise<Result<PairProofResponse, CallError>>;
 }
 
 export interface BrainDeps {
@@ -108,7 +158,14 @@ export interface BrainDeps {
   readonly model: NarrativeModel;
   readonly gate: GateClient;
   readonly tickets: RiskTickets;
-  /** Accepted keys for inbound requests: current first, then previous during rotation. */
+  readonly consentTasks: ConsentTasks;
+  /** Where this installation is in pairing. Only ACTIVE serves the decision routes. */
+  readonly pairing: PairingPhase;
+  /** Accepted keys for inbound requests: empty unless paired (PENDING: only the pending key). */
   readonly verifyKeys: readonly SigningKey[];
+  /** The key decisions and attestations are made under. Null until paired. */
+  readonly signingKey: SigningKey | null;
+  /** The paired Bitbucket workspace. Every key the request names must belong to it. */
+  readonly workspaceUuid: WorkspaceUuid | null;
   readonly now: () => Date;
 }

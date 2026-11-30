@@ -1,4 +1,7 @@
-/** Wires the real Forge adapters. Misconfiguration surfaces as a typed error, never a throw. */
+/**
+ * Wires the real Forge adapters for the PAIRED state. Nothing is read from the environment: the
+ * shared secret and the Brain URL come from the pairing stored as a KVS secret.
+ */
 import { randomUUID } from 'node:crypto';
 import { fetch } from '@forge/api';
 import {
@@ -6,40 +9,45 @@ import {
   acceptRiskResponseSchema,
   analyzeResponseSchema,
   signoffResponseSchema,
-  err,
-  ok,
-  parseSigningKey,
   signedCall,
   type HttpPost,
-  type Result,
 } from '@ripple/contracts';
+import { depsFor } from '../pairing.ts';
 import type { BrainClient, GateDeps } from '../ports.ts';
-import { GATE_ENV } from '../types.ts';
+import type { PairingRecord } from '../types.ts';
 import { bitbucket } from './bitbucket.ts';
-import { store } from './store.ts';
+import { pairingStore, store } from './store.ts';
 
-export type ConfigError = { readonly kind: 'MISCONFIGURED'; readonly missing: string };
+export type LoadedGate = { readonly kind: 'UNPAIRED' } | { readonly kind: 'PAIRED'; readonly deps: GateDeps };
 
 const post: HttpPost = (url, init) => fetch(url, init);
 
-export function loadGateDeps(env: NodeJS.ProcessEnv = process.env): Result<GateDeps, ConfigError> {
-  const brainApiUrl = env[GATE_ENV.brainApiUrl];
-  if (brainApiUrl === undefined || brainApiUrl === '') return err({ kind: 'MISCONFIGURED', missing: GATE_ENV.brainApiUrl });
-  const current = parseSigningKey(env[GATE_ENV.signingKey]);
-  if (current === null) return err({ kind: 'MISCONFIGURED', missing: GATE_ENV.signingKey });
-  const previous = parseSigningKey(env[GATE_ENV.previousSigningKey]);
-
-  const brain: BrainClient = {
-    analyze: (request) => signedCall(post, brainApiUrl, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, current),
-    signoff: (request) => signedCall(post, brainApiUrl, BRAIN_ROUTES.signoff, request, signoffResponseSchema, current),
-    acceptRisk: (request) => signedCall(post, brainApiUrl, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, current),
+/** The Brain client for one pairing. Every call is signed with that pairing's key and sent to its URL. */
+function brainClient(record: PairingRecord): BrainClient {
+  const { key, brainUrl } = record;
+  return {
+    analyze: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, key),
+    signoff: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.signoff, request, signoffResponseSchema, key),
+    acceptRisk: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, key),
   };
-  return ok({
-    store,
-    bitbucket,
-    brain,
-    verifyKeys: previous === null ? [current] : [current, previous],
-    now: () => new Date(),
-    newId: randomUUID,
-  });
+}
+
+/** Throws only if the KVS itself fails; callers treat that as "cannot establish state" and fail closed. */
+export async function loadGate(): Promise<LoadedGate> {
+  const record = await pairingStore.read();
+  if (record === null) return { kind: 'UNPAIRED' };
+  return {
+    kind: 'PAIRED',
+    deps: depsFor(
+      {
+        store,
+        pairings: pairingStore,
+        bitbucket,
+        now: () => new Date(),
+        newId: randomUUID,
+        brainFor: brainClient,
+      },
+      record,
+    ),
+  };
 }

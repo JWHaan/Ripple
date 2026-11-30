@@ -1,14 +1,19 @@
 /**
- * Merge check evaluator. The decision is a pure function of the stored GateRecord for the
- * current head SHA; Brain is never consulted on the merge path and no LLM output is read.
+ * Merge check evaluator. The decision is a pure function of the GateRecord for the current
+ * head SHA, the paired key and the rosters Brain resolved. No LLM output is read. A head with no
+ * record yet (or a stale or retryable one) is evaluated first, which can send Brain an analysis
+ * request; a decided head makes no such call.
  *
  *   PASSED      the gate applied and is satisfied
  *   FAILED      the gate applies and is not satisfied (or its state cannot be established)
  *   INELIGIBLE  the gate does not apply to this pull request; merging is not blocked
  */
-import type { GateDeps } from './ports.ts';
+import { verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
 import { appendAudit, evaluateHead } from './intake.ts';
 import { prRefFromEvent } from './pr-hook.ts';
+import { signoffAttested, exceptionAttested } from './seals.ts';
+import type { GateDeps } from './ports.ts';
+import { approvalsOf, outstandingSpaceKeys, satisfied } from './state.ts';
 import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse } from './types.ts';
 
 export type MergeCheckStatus = 'PASSED' | 'FAILED' | 'INELIGIBLE';
@@ -25,25 +30,59 @@ export const CHECK_STATUS = {
 
 export interface MergeCheckOutcome {
   readonly status: MergeCheckStatus;
-  /** null when no record could be established (malformed event, Bitbucket down, PR not open). */
+  /** null when no record could be established (malformed event, Bitbucket down, PR not open, not paired). */
   readonly state: GateState | null;
   readonly message: string;
 }
 
-export function outstandingSpaces(record: Extract<GateRecord, { state: 'SIGNOFF_REQUIRED' }>): string[] {
-  const signed = new Set(record.signoffs.map((signoff) => signoff.spaceKey));
+type Pending = Extract<GateRecord, { state: 'SIGNOFF_REQUIRED' }>;
+
+/** Spaces still short of their approvals, labelled with the owners Brain resolved. */
+export function outstandingSpaces(record: Pending): string[] {
   return record.verdict.signoffRequirements
-    .filter((requirement) => !signed.has(requirement.spaceKey))
+    .filter((requirement) => record.signoffs.filter((signoff) => signoff.spaceKey === requirement.spaceKey).length < approvalsOf(requirement))
     .map((requirement) => {
       const owners = requirement.ownership.teams.map((team) => team.displayName).join(' / ') || requirement.ownership.lead?.displayName;
-      return owners === undefined ? requirement.spaceKey : `${requirement.spaceKey} (${owners})`;
+      const label = owners === undefined ? requirement.spaceKey : `${requirement.spaceKey} (${owners})`;
+      const approvals = approvalsOf(requirement);
+      if (approvals === 1) return label;
+      const signed = record.signoffs.filter((signoff) => signoff.spaceKey === requirement.spaceKey).length;
+      return `${label} [${signed} of ${approvals}]`;
     });
 }
 
-/** Pure: stored record -> outcome. */
-export function decide(record: GateRecord): MergeCheckOutcome {
+/**
+ * Re-verifies everything the record counts. Sign-offs and the accepted risk are checked against
+ * the attestation Brain made for them, and a CLEARED record must still match its approval counts.
+ * Returns the reason to block, or null when the record is what it claims to be.
+ */
+export function integrityFailure(record: GateRecord, keys: readonly SigningKey[]): string | null {
+  const key: AnalysisKey = record.key;
+  if ('verdict' in record) {
+    if (!verdictAttested(record.verdict, keys)) {
+      return 'BLOCKED: ATTESTATION_INVALID: the stored analysis for this commit is not the one Jira sent under the current pairing. Push a new commit to analyse it again.';
+    }
+    const bad = record.signoffs.find((signoff) => !signoffAttested(key, signoff, keys));
+    if (bad !== undefined) {
+      return `BLOCKED: ATTESTATION_INVALID: the sign-off for ${bad.spaceKey} does not match the decision Ripple recorded for this commit.`;
+    }
+  }
+  if (record.state === 'CLEARED' && !satisfied(record.verdict, record.signoffs)) {
+    return 'BLOCKED: ATTESTATION_INVALID: the stored sign-offs for this commit do not match the approvals its verdict requires.';
+  }
+  if (record.state === 'RISK_ACCEPTED' && !exceptionAttested(key, record.exception, keys)) {
+    return 'BLOCKED: ATTESTATION_INVALID: the accepted risk for this commit does not match the decision Ripple recorded.';
+  }
+  return null;
+}
+
+/** Pure: stored record + paired keys -> outcome. */
+export function decide(record: GateRecord, keys: readonly SigningKey[]): MergeCheckOutcome {
   const status = CHECK_STATUS[record.state];
   const of = (message: string): MergeCheckOutcome => ({ status, state: record.state, message });
+  const tampered = integrityFailure(record, keys);
+  if (tampered !== null) return { status: 'FAILED', state: record.state, message: tampered };
+
   switch (record.state) {
     case 'NO_SENSITIVE_SURFACE':
       return of('No cross-cutting surface touched; Ripple does not apply to this pull request.');
@@ -53,8 +92,22 @@ export function decide(record: GateRecord): MergeCheckOutcome {
       return of('Blast-radius analysis for the current commit is in progress. Re-run this check shortly.');
     case 'ANALYSIS_FAILED':
       return of(`Blast-radius analysis failed (${record.failure.code}): ${record.failure.message}`);
-    case 'SIGNOFF_REQUIRED':
-      return of(`Sign-off required from: ${outstandingSpaces(record).join(', ')}. Alternatively the author can accept the risk in the Ripple panel.`);
+    case 'SIGNOFF_REQUIRED': {
+      // A space whose owners could not be verified has nobody who may sign for it, so say so first.
+      const outstanding = new Set(outstandingSpaceKeys(record));
+      const unverifiable = record.verdict.signoffRequirements
+        .filter((requirement) => outstanding.has(requirement.spaceKey) && requirement.roster.status === 'DEGRADED')
+        .map((requirement) => requirement.spaceKey);
+      if (unverifiable.length > 0) {
+        return of(
+          `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER: ownership of ${unverifiable.join(', ')} could not be verified, so nobody can sign for it. ` +
+            `Sign-off required from: ${outstandingSpaces(record).join(', ')}. A risk override can still release this commit.`,
+        );
+      }
+      return of(
+        `Sign-off required from: ${outstandingSpaces(record).join(', ')}. Alternatively, request a risk override in the Ripple panel; a risk officer must approve it.`,
+      );
+    }
     case 'CLEARED':
       return of(
         record.verdict.signoffRequirements.length === 0
@@ -66,6 +119,15 @@ export function decide(record: GateRecord): MergeCheckOutcome {
   }
 }
 
+/** Merge check outcome for a repository with no Gate pairing at all. Never passes. */
+export function unpairedOutcome(): MergeCheckOutcome {
+  return {
+    status: 'FAILED',
+    state: null,
+    message: 'Ripple is not paired with Jira. A Jira admin generates a connection string in Ripple\'s Jira settings, and a Bitbucket admin pairs it in Ripple\'s Bitbucket settings.',
+  };
+}
+
 export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent): Promise<MergeCheckOutcome> {
   const pr = prRefFromEvent(event);
   if (!pr.ok) {
@@ -73,22 +135,27 @@ export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent)
   }
 
   const intake = await evaluateHead(deps, pr.value);
-  if (intake.kind === 'BITBUCKET_UNAVAILABLE') {
-    // Fail closed: without the head SHA there is no way to know which record applies.
-    return { status: 'FAILED', state: null, message: `Ripple could not read this pull request from Bitbucket: ${intake.error.message}` };
+  switch (intake.kind) {
+    case 'BITBUCKET_UNAVAILABLE':
+      // Fail closed: without the head SHA there is no way to know which record applies.
+      return { status: 'FAILED', state: null, message: `Ripple could not read this pull request from Bitbucket: ${intake.error.message}` };
+    case 'NOT_OPEN':
+      return { status: 'INELIGIBLE', state: null, message: 'Pull request is not open.' };
+    case 'RETARGETED':
+    case 'WRONG_WORKSPACE':
+    case 'NOT_PAIRED':
+      return { status: 'FAILED', state: null, message: intake.message };
+    case 'EVALUATED': {
+      const outcome = decide(intake.record, deps.verifyKeys);
+      await appendAudit(deps, intake.record.key, {
+        type: 'MERGE_CHECK_EVALUATED',
+        trigger: event.trigger?.type ?? 'unknown',
+        state: intake.record.state,
+        passed: outcome.status !== 'FAILED',
+      });
+      return outcome;
+    }
   }
-  if (intake.kind === 'NOT_OPEN') {
-    return { status: 'INELIGIBLE', state: null, message: 'Pull request is not open.' };
-  }
-
-  const outcome = decide(intake.record);
-  await appendAudit(deps, intake.record.key, {
-    type: 'MERGE_CHECK_EVALUATED',
-    trigger: event.trigger?.type ?? 'unknown',
-    state: intake.record.state,
-    passed: outcome.status !== 'FAILED',
-  });
-  return outcome;
 }
 
 /** Forge only understands success / failure: INELIGIBLE does not block the merge. */

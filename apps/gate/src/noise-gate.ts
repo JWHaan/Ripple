@@ -3,6 +3,7 @@
  * always yields the same DiffSummary.
  *
  * Detectors:
+ *   D0  Ripple's own declaration, and diffs too large to read in full
  *   D1  schema / migration files        (path)
  *   D2  API contract specifications     (path)
  *   D3  auth, token and session code    (path)
@@ -24,25 +25,76 @@ import {
 
 export interface FileChange {
   readonly path: string;
+  /** Set when the file was renamed or copied: rules apply to where it came from as well. */
+  readonly previousPath?: string;
+  /** Changed in a way that carries no lines (pure rename, binary), so content rules cannot run. */
+  readonly opaque?: boolean;
   readonly added: readonly string[];
   readonly removed: readonly string[];
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
 
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** Undoes git's C-style quoting, used for paths with non-ASCII or special characters. */
+function unquotePath(raw: string): string {
+  const quoted = /^"(.*)"$/.exec(raw)?.[1];
+  if (quoted === undefined) return raw;
+  const bytes: Buffer[] = [];
+  for (const [token] of quoted.matchAll(/\\[0-7]{3}|\\.|[^\\]+/g)) {
+    if (!token.startsWith('\\')) bytes.push(Buffer.from(token));
+    else if (/^\\[0-7]{3}$/.test(token)) bytes.push(Buffer.from([parseInt(token.slice(1), 8)]));
+    else bytes.push(Buffer.from([C_ESCAPES[token.slice(1)] ?? token.charCodeAt(1)]));
+  }
+  return Buffer.concat(bytes).toString('utf8');
+}
+
+/** Path from a `---` / `+++` line or one side of a `diff --git` header; null for /dev/null. */
+function sidePath(raw: string): string | null {
+  const path = unquotePath(raw.replace(/\t.*$/, '').trimEnd());
+  return path === '/dev/null' ? null : path.replace(/^[ab]\//, '');
+}
+
 /** Splits a unified diff into per-file added/removed lines. Binary hunks carry no lines. */
 export function parseUnifiedDiff(diff: string): FileChange[] {
-  const files: { path: string; added: string[]; removed: string[] }[] = [];
-  let current: { path: string; added: string[]; removed: string[] } | null = null;
+  const files: { path: string; previousPath?: string; opaque?: boolean; added: string[]; removed: string[] }[] = [];
+  let current: (typeof files)[number] | null = null;
+  // `---` / `+++` are file headers only before the first hunk; inside one they are content.
+  let inHunk = false;
   for (const line of diff.split('\n')) {
-    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (header !== null) {
-      current = { path: header[2] ?? header[1] ?? '', added: [], removed: [] };
+    if (line.startsWith('diff --git ')) {
+      const header = /^diff --git ("(?:\\.|[^"\\])*"|a\/.+?) ("(?:\\.|[^"\\])*"|b\/.+)$/.exec(line);
+      const before = sidePath(header?.[1] ?? '') ?? '';
+      const after = sidePath(header?.[2] ?? '') ?? '';
+      current = { path: after || before, added: [], removed: [] };
+      if (before !== '' && before !== current.path) current.previousPath = before;
       files.push(current);
+      inHunk = false;
       continue;
     }
     if (current === null) continue;
-    if (line.startsWith('+++ ') || line.startsWith('--- ')) continue;
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) {
+      const named = /^(---|\+\+\+|rename from|rename to|copy from|copy to) (.+)$/.exec(line);
+      if (named !== null) {
+        // These lines name one path each, so they override the ambiguous `diff --git` header.
+        const raw = named[2] ?? '';
+        const marker = named[1] ?? '';
+        const path = marker === '---' || marker === '+++' ? sidePath(raw) : unquotePath(raw);
+        if (path !== null && path !== '') {
+          if (marker === '+++' || marker.endsWith(' to')) current.path = path;
+          else current.previousPath = path;
+        }
+        if (marker.startsWith('rename') || marker.startsWith('copy')) current.opaque = true;
+        continue;
+      }
+      if (/^(Binary files .* differ|GIT binary patch)/.test(line)) current.opaque = true;
+      continue;
+    }
     if (line.startsWith('+')) current.added.push(line.slice(1));
     else if (line.startsWith('-')) current.removed.push(line.slice(1));
   }
@@ -59,13 +111,32 @@ const IGNORED_PATH = [
   /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|CHANGELOG[^/]*|LICENSE[^/]*)$/i,
 ];
 
-const COMMENT_OR_BLANK = /^\s*($|\/\/|#|--|\/\*|\*|<!--)/;
+/**
+ * Contract files stay sensitive under these directories: specifications are often published
+ * from them, so "it is only documentation" does not hold for an OpenAPI or protobuf file.
+ */
+const DOC_DIRECTORY = /(^|\/)(?:(?:docs?|specs?|examples?)\/)+/gi;
+
+function isIgnoredPath(path: string): boolean {
+  const considered = CONTRACT_FILE.some((pattern) => pattern.test(path)) ? path.replace(DOC_DIRECTORY, '$1') : path;
+  return IGNORED_PATH.some((pattern) => pattern.test(considered));
+}
+
+/**
+ * Lines that are only a comment. A comment that closes and is followed by code is not one,
+ * nor are `#field`, `#define`, `#[attr]`, `--i` or `*ptr = x`.
+ */
+const COMMENT_OR_BLANK =
+  /^\s*($|\/\/|#($|[\s#!])|--($|[\s-])|\/\*(?!.*\*\/\s*\S)|\*($|\s|\/\s*$)(?!.*\*\/\s*\S)|<!--(?!.*-->\s*\S))/;
 
 function isSubstantive(lines: readonly string[]): boolean {
   return lines.some((line) => !COMMENT_OR_BLANK.test(line));
 }
 
 // --- D1–D5: path detectors -------------------------------------------------
+
+export const RIPPLE_CONFIG_RULE = 'D0.ripple-config';
+export const UNREAD_DIFF_RULE = 'D0.unread-diff';
 
 interface PathRule {
   readonly id: string;
@@ -76,6 +147,15 @@ interface PathRule {
 }
 
 const PATH_RULES: readonly PathRule[] = [
+  {
+    // Editing the declaration changes who must sign for every later PR, so the owners it
+    // currently names (destination branch) have to agree to it.
+    id: RIPPLE_CONFIG_RULE,
+    kind: 'CONFIG_CONTRACT',
+    severity: 'CRITICAL',
+    label: 'Ripple downstream declaration',
+    patterns: [/^ripple\.ya?ml$/],
+  },
   {
     id: 'D1.schema-migration',
     kind: 'SCHEMA_MIGRATION',
@@ -141,7 +221,7 @@ const CONTRACT_ELEMENT: readonly RegExp[] = [
 const TOKEN_SHAPE =
   /\b(jwt\.(sign|verify|decode)|jsonwebtoken|jose\b|claims?\b|expiresIn|token_?type|access_?token|refresh_?token|audience\b|issuer\b|set-?cookie|session\.(cookie|secret)|signing_?key)/i;
 
-const CONTRACT_FILE = PATH_RULES[1]?.patterns ?? [];
+const CONTRACT_FILE = PATH_RULES.find((rule) => rule.kind === 'API_CONTRACT')?.patterns ?? [];
 
 function removedContractElements(file: FileChange): string[] {
   const identify = (line: string): string | null => {
@@ -158,14 +238,32 @@ function removedContractElements(file: FileChange): string[] {
 
 // --- assembly --------------------------------------------------------------
 
-const SECRET_ASSIGNMENT = /^(\s*[\w.-]*(?:key|secret|token|password|passwd|credential)[\w.-]*\s*[=:]\s*)(\S.*)$/i;
+/** Anything assigned to a secret-looking name, quoted or not, wherever it sits on the line. */
+const SECRET_ASSIGNMENT = /([\w.-]*(?:key|secret|token|password|passwd|credential)[\w.-]*["'`\]]*\s*\??(?:=>|:=|[=:])\s*)(\S.*)$/i;
+/** Values that are secrets whatever they are called. */
+const SECRET_VALUES: readonly (readonly [RegExp, string])[] = [
+  [/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, '$1 <redacted>'],
+  [/:\/\/[^\s/:@]*:[^\s/@]+@/g, '://<redacted>@'],
+  [/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp]|glpat|ATATT|AKIA)[-_]?[\w-]{12,}/g, '<redacted>'],
+  [/\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?/g, '<redacted>'],
+  [/^\s*[A-Za-z0-9+/=]{40,}\s*$/, '<redacted>'],
+];
+/** Only the start of a line can reach an excerpt; bounds regex work on minified files. */
+const MAX_EXCERPT_LINE = 1000;
+
+function redact(line: string): string {
+  const masked = line.slice(0, MAX_EXCERPT_LINE).replace(SECRET_ASSIGNMENT, '$1<redacted>');
+  return SECRET_VALUES.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), masked);
+}
 
 function excerptOf(file: FileChange, prefer: RegExp | null): string {
-  const tag = (sign: string, lines: readonly string[]) =>
-    lines.map((line) => `${sign}${line.replace(SECRET_ASSIGNMENT, '$1<redacted>')}`);
+  const tag = (sign: string, lines: readonly string[]) => lines.map((line) => ({ sign, line }));
   const all = [...tag('-', file.removed), ...tag('+', file.added)];
-  const chosen = prefer === null ? all : [...all.filter((l) => prefer.test(l)), ...all.filter((l) => !prefer.test(l))];
-  const text = chosen.join('\n');
+  const chosen = prefer === null ? all : [...all.filter((l) => prefer.test(l.line)), ...all.filter((l) => !prefer.test(l.line))];
+  const text = chosen
+    .slice(0, MAX_EXCERPT_CHARS)
+    .map(({ sign, line }) => sign + redact(line))
+    .join('\n');
   return text.length <= MAX_EXCERPT_CHARS ? text : `${text.slice(0, MAX_EXCERPT_CHARS - 1)}…`;
 }
 
@@ -182,17 +280,20 @@ function finding(
 }
 
 function detect(file: FileChange): SurfaceFinding[] {
-  if (IGNORED_PATH.some((pattern) => pattern.test(file.path))) return [];
+  // A rename is judged by both ends, so moving a file cannot take it out of scope.
+  const paths = [file.path, file.previousPath].filter((path) => path !== undefined && !isIgnoredPath(path)) as string[];
+  if (paths.length === 0) return [];
   const changed = [...file.added, ...file.removed];
-  if (!isSubstantive(changed)) return [];
+  const renamed = file.previousPath !== undefined && file.previousPath !== file.path;
+  if (!isSubstantive(changed) && !renamed && file.opaque !== true) return [];
 
   const counts = `(+${file.added.length} −${file.removed.length})`;
   const findings: SurfaceFinding[] = [];
 
   for (const rule of PATH_RULES) {
-    if (rule.patterns.some((pattern) => pattern.test(file.path))) {
+    if (paths.some((path) => rule.patterns.some((pattern) => pattern.test(path)))) {
       findings.push(
-        finding(file, rule.id, rule.kind, 'PATH_PATTERN', rule.severity, `${rule.label} changed: ${file.path} ${counts}`, null),
+        finding(file, rule.id, rule.kind, 'PATH_PATTERN', rule.severity, `${rule.label} changed: ${renamed ? `${file.previousPath} → ` : ''}${file.path} ${counts}`, null),
       );
     }
   }
@@ -204,7 +305,7 @@ function detect(file: FileChange): SurfaceFinding[] {
     );
   }
 
-  if (CONTRACT_FILE.some((pattern) => pattern.test(file.path))) {
+  if (paths.some((path) => CONTRACT_FILE.some((pattern) => pattern.test(path)))) {
     const removed = removedContractElements(file);
     if (removed.length > 0) {
       const shown = removed.slice(0, 5).join(', ');
@@ -234,17 +335,33 @@ function detect(file: FileChange): SurfaceFinding[] {
   return [...strongest.values()];
 }
 
-export function classifyFiles(files: readonly FileChange[], inputTruncated = false): DiffSummary {
-  const all = files
-    .flatMap(detect)
-    .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || a.filePath.localeCompare(b.filePath));
+/** Every built-in finding, uncapped, most severe first. Callers that need the complete picture use this. */
+export function detectFindings(files: readonly FileChange[], inputTruncated = false): SurfaceFinding[] {
+  // Nothing can be said about the part that was not read, so it needs sign-off like a finding.
+  const unread: SurfaceFinding[] = inputTruncated
+    ? [finding({ path: '(diff)', added: [], removed: [] }, UNREAD_DIFF_RULE, 'CONFIG_CONTRACT', 'PATH_PATTERN', 'CRITICAL',
+        'The diff is too large to classify in full; the unread part is treated as sensitive', null)]
+    : [];
+  return sortFindings([...unread, ...files.flatMap(detect)]);
+}
+
+export function sortFindings(findings: readonly SurfaceFinding[]): SurfaceFinding[] {
+  return [...findings].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || a.filePath.localeCompare(b.filePath));
+}
+
+/** The bounded summary Brain receives. `findings` may be a superset of what is kept; the cap applies here only. */
+export function summaryOf(files: readonly FileChange[], findings: readonly SurfaceFinding[], inputTruncated = false): DiffSummary {
   return {
     filesChanged: files.length,
     linesAdded: files.reduce((sum, file) => sum + file.added.length, 0),
     linesRemoved: files.reduce((sum, file) => sum + file.removed.length, 0),
-    findings: all.slice(0, MAX_FINDINGS),
-    truncated: inputTruncated || all.length > MAX_FINDINGS,
+    findings: findings.slice(0, MAX_FINDINGS),
+    truncated: inputTruncated || findings.length > MAX_FINDINGS,
   };
+}
+
+export function classifyFiles(files: readonly FileChange[], inputTruncated = false): DiffSummary {
+  return summaryOf(files, detectFindings(files, inputTruncated), inputTruncated);
 }
 
 export function classifyDiff(diff: string, inputTruncated = false): DiffSummary {

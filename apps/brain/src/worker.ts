@@ -6,6 +6,7 @@
  */
 import {
   CONTRACT_VERSION,
+  attestVerdict,
   isoNow,
   type AnalysisErrorCode,
   type AnalysisKey,
@@ -15,6 +16,7 @@ import {
   type SpaceKey,
   type Verdict,
 } from '@ripple/contracts';
+import { openConsentTasks } from './consent.ts';
 import { generateNarrative } from './narrative.ts';
 import { resolveOwnership } from './ownership.ts';
 import type { BrainDeps, DirectoryError, JiraSpace } from './ports.ts';
@@ -58,7 +60,9 @@ async function analyse(deps: BrainDeps, request: AnalyzeRequest): Promise<Verdic
     if ('code' in space) return failed(space);
     const { ownership, roster } = await resolveOwnership(deps.graph, space);
     impacted.push({ spaceKey: key, name: space.name, ownership });
-    signoffRequirements.push({ spaceKey: key, spaceName: space.name, ownership, roster });
+    // Only a space that needs more than one signer carries the count; one is the default.
+    const approvals = request.service.approvals?.[key];
+    signoffRequirements.push({ spaceKey: key, spaceName: space.name, ownership, roster, ...(approvals !== undefined && approvals > 1 ? { approvals } : {}) });
   }
 
   // Everything that decides the gate is fixed before the model is asked anything.
@@ -94,15 +98,25 @@ export async function runAnalysisJob(deps: BrainDeps, key: AnalysisKey): Promise
     };
   }
 
-  const complete = { state: 'COMPLETE' as const, v: CONTRACT_VERSION, key, verdict, pullRequest: record.request.pullRequest };
+  const complete = {
+    state: 'COMPLETE' as const,
+    v: CONTRACT_VERSION,
+    key,
+    verdict,
+    pullRequest: record.request.pullRequest,
+    diff: record.request.diff,
+    repo: record.request.repo,
+  };
   await deps.store.putAnalysis({ ...complete, pushedToGate: false, updatedAt: isoNow(deps.now()) });
 
   // If the push is lost, Gate re-requests the analysis and receives this verdict inline.
-  const pushed = await deps.gate.pushVerdict(verdict);
+  const pushed = await deps.gate.pushVerdict(deps.signingKey === null ? verdict : attestVerdict(verdict, deps.signingKey));
   if (!pushed.ok) {
     console.error(`verdict push failed (${pushed.error.kind}): ${pushed.error.message}`);
+    if (verdict.status === 'COMPLETE') await openConsentTasks(deps, key, verdict, record.request.pullRequest);
     return { kind: 'DONE', verdict, pushed: false };
   }
   await deps.store.putAnalysis({ ...complete, pushedToGate: true, updatedAt: isoNow(deps.now()) });
+  if (verdict.status === 'COMPLETE') await openConsentTasks(deps, key, verdict, record.request.pullRequest);
   return { kind: 'DONE', verdict, pushed: true };
 }

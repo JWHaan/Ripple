@@ -1,0 +1,204 @@
+/* Ripple settings. Colour lives in tokens; dark mode follows the viewer's preference. */
+:root {
+  --bg: #f5f4f0;
+  --surface: #ffffff;
+  --border: #d9d6cc;
+  --text: #1d1c19;
+  --muted: #5d5a52;
+  --accent: #9a5a14;
+  --accent-ink: #ffffff;
+  --ok: #17663a;
+  --danger: #a3361f;
+  --info: #2c5d8a;
+  --focus: #9a5a14;
+  --radius: 12px;
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #181817;
+    --surface: #201f1d;
+    --border: #3d3a35;
+    --text: #ecebe6;
+    --muted: #a8a59c;
+    --accent: #e8a25a;
+    --accent-ink: #1d1409;
+    --ok: #86c596;
+    --danger: #ea7a64;
+    --info: #93b6dc;
+    --focus: #e8a25a;
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg: #181817;
+  --surface: #201f1d;
+  --border: #3d3a35;
+  --text: #ecebe6;
+  --muted: #a8a59c;
+  --accent: #e8a25a;
+  --accent-ink: #1d1409;
+  --ok: #86c596;
+  --danger: #ea7a64;
+  --info: #93b6dc;
+  --focus: #e8a25a;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font);
+}
+
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px 16px;
+  display: grid;
+  gap: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+}
+
+.card p {
+  margin: 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.facts div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 12px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+form {
+  display: grid;
+  gap: 8px;
+}
+
+label {
+  font-weight: 600;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+input:disabled {
+  opacity: 0.6;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+button {
+  font: inherit;
+  font-weight: 650;
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+  justify-self: start;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.primary {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+button.secondary {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.notice {
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+}
+
+.notice[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.notice[data-tone='danger'] {
+  color: var(--danger);
+}
+
+.notice[data-tone='info'] {
+  color: var(--info);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

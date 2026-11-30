@@ -1,21 +1,29 @@
 /**
  * Pure gate-state transitions. No I/O: every function maps (record, input) -> record,
  * so the whole state machine is unit-testable and deterministic.
+ *
+ * Sign-offs are read from their own slots (see signoffs.ts) and counted on every read, so the
+ * stored `state` is a hint that `withSignoffs` re-derives. The merge check re-verifies them.
  */
 import {
   CONTRACT_VERSION,
   type AnalysisKey,
+  type CompleteVerdict,
   type Decision,
   type DiffSummary,
   type IsoTimestamp,
+  type SpaceKey,
+  type SignoffRequirement,
   type Verdict,
 } from '@ripple/contracts';
+import { countedEntries } from './signoffs.ts';
 import type {
   AnalysisFailedRecord,
   NotInCatalogRecord,
   AnalysisPendingRecord,
   GateRecord,
   NoSensitiveSurfaceRecord,
+  SignoffRecord,
 } from './types.ts';
 
 export const EMPTY_DIFF: DiffSummary = {
@@ -101,6 +109,58 @@ export function applyVerdict(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Sign-off counting
+// ---------------------------------------------------------------------------
+
+/** How many distinct people must sign a space. Absent = 1. */
+export const approvalsOf = (requirement: Pick<SignoffRequirement, 'approvals'>): number => requirement.approvals ?? 1;
+
+type WithVerdict = Extract<GateRecord, { readonly verdict: Verdict }>;
+
+export function hasVerdict(record: GateRecord): record is WithVerdict {
+  return 'verdict' in record;
+}
+
+/** The counted sign-offs of every required space, from stored entries plus any kept on the record. */
+function countedFor(requirements: readonly SignoffRequirement[], entries: readonly SignoffRecord[]): SignoffRecord[] {
+  return requirements.flatMap((requirement) => {
+    const forSpace = entries.filter((entry) => entry.spaceKey === requirement.spaceKey);
+    return countedEntries(
+      forSpace.map((signoff, index) => ({ slot: index + 1, signoff })),
+      approvalsOf(requirement),
+    ).map((entry) => entry.signoff);
+  });
+}
+
+/** True when every required space has all of its approvals counted in `signoffs`. */
+export function satisfied(verdict: CompleteVerdict, signoffs: readonly SignoffRecord[]): boolean {
+  return verdict.signoffRequirements.every(
+    (requirement) => signoffs.filter((signoff) => signoff.spaceKey === requirement.spaceKey).length >= approvalsOf(requirement),
+  );
+}
+
+/**
+ * Derives the counted sign-offs from stored entries. An undecided SIGNOFF_REQUIRED record
+ * becomes CLEARED once every space is satisfied. A CLEARED record is never changed here, so a
+ * record that no longer matches its sign-offs is caught by the merge check, not silently fixed.
+ */
+export function withSignoffs(record: GateRecord, stored: readonly SignoffRecord[]): GateRecord {
+  if (!hasVerdict(record)) return record;
+  const entries = [...record.signoffs, ...stored];
+  const signoffs = countedFor(record.verdict.signoffRequirements, entries);
+  if (record.state === 'SIGNOFF_REQUIRED') {
+    return satisfied(record.verdict, signoffs) ? { ...record, state: 'CLEARED', signoffs } : { ...record, signoffs };
+  }
+  return { ...record, signoffs };
+}
+
+export function outstandingSpaceKeys(record: Extract<GateRecord, { state: 'SIGNOFF_REQUIRED' }>): SpaceKey[] {
+  return record.verdict.signoffRequirements
+    .filter((requirement) => record.signoffs.filter((signoff) => signoff.spaceKey === requirement.spaceKey).length < approvalsOf(requirement))
+    .map((requirement) => requirement.spaceKey);
+}
+
 /** What a new head SHA invalidates on the record it supersedes (for the audit log). */
 export function invalidatedBy(record: GateRecord | null): { signoffs: number; exception: boolean } {
   if (record === null) return { signoffs: 0, exception: false };
@@ -108,51 +168,45 @@ export function invalidatedBy(record: GateRecord | null): { signoffs: number; ex
   return { signoffs, exception: record.state === 'RISK_ACCEPTED' };
 }
 
-export type DecisionEffect =
+/** Whether a sign-off for this space may be recorded right now. */
+export function signoffEligible(record: GateRecord, spaceKey: SpaceKey): boolean {
+  if (record.state !== 'SIGNOFF_REQUIRED' && record.state !== 'CLEARED') return false;
+  return record.verdict.signoffRequirements.some((requirement) => requirement.spaceKey === spaceKey);
+}
+
+export type RiskEffect =
   | { readonly kind: 'APPLIED'; readonly record: GateRecord; readonly changed: boolean }
   | { readonly kind: 'WRONG_STATE' };
 
-/** Applies a decision Brain has already verified. Idempotent: replays change nothing. */
-export function applyDecision(record: GateRecord, decision: Decision): DecisionEffect {
-  const unchanged: DecisionEffect = { kind: 'APPLIED', record, changed: false };
-  if (decision.type === 'RISK_ACCEPTED') {
-    if (record.state === 'RISK_ACCEPTED') return unchanged;
-    if (record.state !== 'SIGNOFF_REQUIRED') return { kind: 'WRONG_STATE' };
-    const signed = new Set(record.signoffs.map((signoff) => signoff.spaceKey));
-    return {
-      kind: 'APPLIED',
-      changed: true,
-      record: {
-        ...record,
-        state: 'RISK_ACCEPTED',
-        updatedAt: decision.decidedAt,
-        exception: {
-          acceptedBy: decision.acceptedBy,
-          acceptedAs: decision.acceptedAs,
-          justification: decision.justification,
-          dueDate: decision.dueDate,
-          outstandingSpaces: record.verdict.signoffRequirements.map((r) => r.spaceKey).filter((key) => !signed.has(key)),
-          ticket: decision.ticket,
-          headSha: record.key.headSha,
-          acceptedAt: decision.decidedAt,
-        },
-      },
-    };
-  }
+type RiskDecision = Extract<Decision, { readonly type: 'RISK_ACCEPTED' }>;
 
-  if (record.state !== 'SIGNOFF_REQUIRED' && record.state !== 'CLEARED') return { kind: 'WRONG_STATE' };
-  if (!record.verdict.signoffRequirements.some((requirement) => requirement.spaceKey === decision.spaceKey)) return { kind: 'WRONG_STATE' };
-  if (record.signoffs.some((signoff) => signoff.spaceKey === decision.spaceKey)) return unchanged;
-  if (record.state === 'CLEARED') return unchanged;
-
-  const signoffs = [
-    ...record.signoffs,
-    { spaceKey: decision.spaceKey, signer: decision.signer, authorization: decision.authorization, headSha: record.key.headSha, signedAt: decision.decidedAt },
-  ];
-  const complete = record.verdict.signoffRequirements.every((r) => signoffs.some((signoff) => signoff.spaceKey === r.spaceKey));
+/**
+ * Applies a verified accepted-risk decision. Idempotent: a replay changes nothing. The record
+ * is persisted without its sign-offs, which live in their own slots.
+ */
+export function applyRisk(record: GateRecord, decision: RiskDecision): RiskEffect {
+  if (record.state === 'RISK_ACCEPTED') return { kind: 'APPLIED', record, changed: false };
+  if (record.state !== 'SIGNOFF_REQUIRED') return { kind: 'WRONG_STATE' };
+  const outstanding = outstandingSpaceKeys(record);
   return {
     kind: 'APPLIED',
     changed: true,
-    record: { ...record, state: complete ? 'CLEARED' : 'SIGNOFF_REQUIRED', signoffs, updatedAt: decision.decidedAt },
+    record: {
+      ...record,
+      state: 'RISK_ACCEPTED',
+      signoffs: record.signoffs,
+      updatedAt: decision.decidedAt,
+      exception: {
+        acceptedBy: decision.acceptedBy,
+        acceptedAs: decision.acceptedAs,
+        justification: decision.justification,
+        dueDate: decision.dueDate,
+        outstandingSpaces: outstanding,
+        ticket: decision.ticket,
+        headSha: record.key.headSha,
+        acceptedAt: decision.decidedAt,
+        attestation: decision.attestation,
+      },
+    },
   };
 }

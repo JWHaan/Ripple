@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   GATE_ROUTES,
+  attest,
+  attestVerdict,
   decodeJson,
+  factsOf,
   signRequest,
   verdictSchema,
   type CompleteVerdict,
+  type Decision,
+  type SpaceKey,
   type Verdict,
   type WebTriggerRequestShape,
 } from '@ripple/contracts';
@@ -34,7 +39,7 @@ function verdict(name: 'verdict-complete' | 'verdict-failed', headSha = SHA_A): 
 }
 
 function push(h: GateHarness, v: Verdict, signedWith = TEST_KEY): Promise<{ statusCode: number; body: string }> {
-  const body = JSON.stringify({ v: 'v1', verdict: v });
+  const body = JSON.stringify({ v: 'v1', verdict: attestVerdict(v, TEST_KEY) });
   const headers = signRequest({ method: 'POST', path: GATE_ROUTES.verdict, body }, signedWith, h.clock.now.getTime());
   const request: WebTriggerRequestShape = { method: 'POST', userPath: GATE_ROUTES.verdict, headers, body };
   return handleGateRequest(h.deps, request);
@@ -96,9 +101,10 @@ test('noise gate: output is deterministic, bounded, severity-ordered and redacts
 
 test('ripple.yml: valid declarations parse; self-references and duplicates are dropped', () => {
   const parsed = parseRippleYml('service:\n  id: auth-service\n  jiraSpaceKey: PLAT\ndownstream: [MPLAT, PLAT, MOB, MPLAT]\n');
-  assert.deepEqual(parsed, { ok: true, value: { id: 'auth-service', spaceKey: 'PLAT', downstream: ['MPLAT', 'MOB'] } });
+  assert.ok(parsed.ok);
+  assert.deepEqual([parsed.value.id, parsed.value.spaceKey, parsed.value.rules.map((rule) => rule.spaceKey)], ['auth-service', 'PLAT', ['MPLAT', 'MOB']]);
   const none = parseRippleYml('service: { id: lib, jiraSpaceKey: PLAT }');
-  assert.deepEqual(none.ok && none.value.downstream, []);
+  assert.deepEqual(none.ok && none.value.rules, []);
 });
 
 test('ripple.yml: malformed declarations are rejected with a reason', () => {
@@ -115,7 +121,8 @@ test('PR hook: a typo fix is recorded as NO_SENSITIVE_SURFACE and Brain is never
   await handlePullRequestEvent(h.deps, prEvent);
   assert.equal(await stateOf(h), 'NO_SENSITIVE_SURFACE');
   assert.equal(h.brain.requests.length, 0);
-  assert.equal(h.bitbucket.calls.file, 0);
+  // The declaration is read for every head now (a declared path can make any PR sensitive): destination and head, ripple.yml and ripple.yaml.
+  assert.equal(h.bitbucket.calls.file, 4);
 });
 
 test('PR hook: a sensitive diff dispatches one analyze request keyed by the full head SHA', async () => {
@@ -296,6 +303,7 @@ test('merge check: FAILED while analysis is pending, then FAILED naming the team
   assert.match(blocked.message, /MPLAT \(Mobile\), MOB/);
   assert.equal(toMergeCheckResponse(blocked).success, false);
   // Steady state: one PR read, then local storage only.
+  // The first check asked Brain because the head was undecided; a decided head never does.
   const before = { ...h.bitbucket.calls };
   await evaluateMergeCheck(h.deps, checkEvent);
   assert.deepEqual(h.bitbucket.calls, { ...before, pullRequest: before.pullRequest + 1 });
@@ -347,7 +355,7 @@ test('merge check: a lost verdict push is recovered by re-dispatching once the p
   assert.equal(h.brain.requests.length, 1);
 
   h.clock.now = new Date(h.clock.now.getTime() + PENDING_STALE_MS + 1);
-  h.brain.respond = (request) => ({ ok: true, value: { v: 'v1', key: request.key, state: 'COMPLETE', verdict: verdict('verdict-complete') } });
+  h.brain.respond = (request) => ({ ok: true, value: { v: 'v1', key: request.key, state: 'COMPLETE', verdict: attestVerdict(verdict('verdict-complete'), TEST_KEY) } });
   const outcome = await evaluateMergeCheck(h.deps, checkEvent);
   assert.equal(h.brain.requests.length, 2);
   assert.equal(outcome.state, 'SIGNOFF_REQUIRED');
@@ -368,14 +376,16 @@ test('merge check: fails closed when Bitbucket is unreachable or the payload is 
 
 // --- decisions (sign-off / accepted risk) -------------------------------------
 
-type Decision = import('@ripple/contracts').Decision;
+type Unsigned = Parameters<typeof factsOf>[0];
+/** What Brain sends: the decision plus its attestation under the paired key. */
+const attestDecision = (unsigned: Unsigned): Decision => ({ ...unsigned, attestation: attest(factsOf(unsigned), TEST_KEY) }) as Decision;
 const KEY_A = { ...TEST_PR, headSha: SHA_A };
 const who = (id: string) => ({ accountId: id, displayName: id }) as unknown as import('@ripple/contracts').RosterMember;
 const at = '2026-11-26T10:05:00.000Z' as import('@ripple/contracts').IsoTimestamp;
 const signoffDecision = (spaceKey: string, key = KEY_A): Decision =>
-  ({ type: 'SIGNOFF', key, spaceKey, signer: who('712020:mob-lead'), authorization: 'ROSTER_MEMBER', decidedAt: at }) as unknown as Decision;
+  attestDecision({ type: 'SIGNOFF', key, spaceKey: spaceKey as SpaceKey, signer: who('712020:mob-lead'), authorization: 'ROSTER_MEMBER', decidedAt: at });
 const riskDecision = (key = KEY_A): Decision =>
-  ({ type: 'RISK_ACCEPTED', key, acceptedBy: who('712020:author'), acceptedAs: 'PR_AUTHOR', justification: 'Hotfix for a production incident.', dueDate: '2026-12-10', ticket: { issueKey: 'RISK-1', issueUrl: 'https://acme.atlassian.net/browse/RISK-1' }, decidedAt: at }) as unknown as Decision;
+  attestDecision({ type: 'RISK_ACCEPTED', key, acceptedBy: who('712020:author'), acceptedAs: 'RISK_OFFICER', justification: 'Hotfix for a production incident.', dueDate: '2026-12-10', ticket: { issueKey: 'RISK-1', issueUrl: 'https://acme.atlassian.net/browse/RISK-1' }, decidedAt: at } as Unsigned);
 
 async function decide(h: GateHarness, decision: Decision, key = TEST_KEY) {
   const body = JSON.stringify({ v: 'v1', decision });
@@ -414,7 +424,7 @@ test('decision: accepted risk passes the gate, names the ticket and records what
   assert.equal((await decide(h, riskDecision())).body.state, 'RISK_ACCEPTED');
   const record = await h.store.getRecord(KEY_A);
   assert.ok(record?.state === 'RISK_ACCEPTED');
-  assert.deepEqual([record.exception.outstandingSpaces, record.exception.ticket.issueKey, record.exception.acceptedAs], [['MOB'], 'RISK-1', 'PR_AUTHOR']);
+  assert.deepEqual([record.exception.outstandingSpaces, record.exception.ticket.issueKey, record.exception.acceptedAs], [['MOB'], 'RISK-1', 'RISK_OFFICER']);
   const check = await evaluateMergeCheck(h.deps, checkEvent);
   assert.equal(check.status, 'PASSED');
   assert.match(check.message, /RISK-1/);

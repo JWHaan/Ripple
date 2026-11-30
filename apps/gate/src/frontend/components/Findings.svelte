@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { DiffSummary } from '@ripple/contracts';
-  import { SEVERITY_TONE } from '../format.ts';
+  import { KIND_LABEL, SEVERITY_TONE } from '../format.ts';
 
   let { diff }: { diff: DiffSummary } = $props();
 </script>
@@ -19,6 +19,7 @@
         <li data-tone={SEVERITY_TONE[finding.severity]}>
           <div class="row">
             <code class="rule">{finding.ruleId}</code>
+            <span class="kind">{KIND_LABEL[finding.kind]}</span>
             <span class="severity">{finding.severity.toLowerCase()}</span>
           </div>
           <code class="path">{finding.filePath}</code>
@@ -86,6 +87,11 @@
   .rule {
     color: var(--text);
     font-weight: 600;
+  }
+  .kind {
+    color: var(--muted);
+    font-size: 12px;
+    margin-left: auto;
   }
   .severity {
     color: var(--tone);

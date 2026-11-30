@@ -1,31 +1,22 @@
-/** Wires the real Forge adapters. Misconfiguration surfaces as a typed error, never a throw. */
-import { fetch } from '@forge/api';
+/**
+ * Wires the real Forge adapters. Pairing state is read from Forge secrets on every invocation, so
+ * an unpaired or re-paired installation is never served with a stale key. Nothing comes from env.
+ */
 import { Queue } from '@forge/events';
-import {
-  GATE_ROUTES,
-  CONTRACT_VERSION,
-  decisionPushResponseSchema,
-  err,
-  errorMessage,
-  ok,
-  parseSigningKey,
-  signedCall,
-  verdictPushResponseSchema,
-  type AccountId,
-  type HttpPost,
-  type Result,
-} from '@ripple/contracts';
-import type { BrainDeps, GateClient, JobQueue } from '../ports.ts';
-import { ANALYSIS_QUEUE, BRAIN_ENV } from '../types.ts';
+import { err, errorMessage, ok, type AccountId, type Result } from '@ripple/contracts';
+import { phaseOf } from '../pairing.ts';
+import type { BrainDeps, JobQueue } from '../ports.ts';
+import { ANALYSIS_QUEUE } from '../types.ts';
+import { gateClient } from './gate-client.ts';
 import { jiraSpaces } from './jira-spaces.ts';
 import { narrativeModel } from './llm.ts';
-import { riskTickets } from './risk-tickets.ts';
+import { consentTasks, riskTickets } from './risk-tickets.ts';
 import { store } from './store.ts';
 import { teamGraph } from './team-graph.ts';
 
-export type ConfigError = { readonly kind: 'MISCONFIGURED'; readonly missing: string };
+export type ConfigError = { readonly kind: 'STORAGE_UNAVAILABLE'; readonly message: string };
 
-const post: HttpPost = (url, init) => fetch(url, init);
+const LLM_MODEL_ENV = 'RIPPLE_LLM_MODEL';
 
 const queue: JobQueue = {
   async enqueue(key): Promise<Result<void, string>> {
@@ -38,45 +29,39 @@ const queue: JobQueue = {
   },
 };
 
-/** `ari:cloud:jira::site/{cloudId}` -> `{cloudId}` */
-export function cloudIdFromContext(context: unknown, env: NodeJS.ProcessEnv): string | null {
+/** `ari:cloud:jira::site/{cloudId}` -> `{cloudId}`. The site comes from the invocation only. */
+export function cloudIdFromContext(context: unknown): string | null {
   const installContext =
     typeof context === 'object' && context !== null && 'installContext' in context ? context.installContext : undefined;
   const match = typeof installContext === 'string' ? /::site\/([0-9a-f-]+)$/i.exec(installContext) : null;
-  return env[BRAIN_ENV.cloudId] ?? match?.[1] ?? null;
+  return match?.[1] ?? null;
 }
 
 /**
- * @param actAs the pull request author, impersonated for Teamwork Graph reads. Only the
- *              consumer knows it; the web trigger passes null and never touches the graph.
+ * @param actAs the pull request author, impersonated for Teamwork Graph reads. Only the consumer
+ *              knows it; web triggers pass null and never touch the graph.
  */
-export function loadBrainDeps(
-  context: unknown,
-  actAs: AccountId | null,
-  env: NodeJS.ProcessEnv = process.env,
-): Result<BrainDeps, ConfigError> {
-  const gateApiUrl = env[BRAIN_ENV.gateApiUrl];
-  if (gateApiUrl === undefined || gateApiUrl === '') return err({ kind: 'MISCONFIGURED', missing: BRAIN_ENV.gateApiUrl });
-  const current = parseSigningKey(env[BRAIN_ENV.signingKey]);
-  if (current === null) return err({ kind: 'MISCONFIGURED', missing: BRAIN_ENV.signingKey });
-  const previous = parseSigningKey(env[BRAIN_ENV.previousSigningKey]);
-
-  const gate: GateClient = {
-    pushVerdict: (verdict) =>
-      signedCall(post, gateApiUrl, GATE_ROUTES.verdict, { v: CONTRACT_VERSION, verdict }, verdictPushResponseSchema, current),
-    pushDecision: (decision) =>
-      signedCall(post, gateApiUrl, GATE_ROUTES.decision, { v: CONTRACT_VERSION, decision }, decisionPushResponseSchema, current),
-  };
-
-  return ok({
-    store,
-    queue,
-    spaces: jiraSpaces,
-    graph: teamGraph(actAs, cloudIdFromContext(context, env)),
-    model: narrativeModel(env[BRAIN_ENV.llmModel]),
-    gate,
-    tickets: riskTickets(env),
-    verifyKeys: previous === null ? [current] : [current, previous],
-    now: () => new Date(),
-  });
+export async function loadBrainDeps(context: unknown, actAs: AccountId | null): Promise<Result<BrainDeps, ConfigError>> {
+  try {
+    // Read on every call: a pairing that was just confirmed or removed must apply at once.
+    const record = await store.getPairing();
+    return ok({
+      store,
+      queue,
+      spaces: jiraSpaces,
+      graph: teamGraph(actAs, cloudIdFromContext(context)),
+      // Optional model id only; the default is the first active model. Not a per-site setting.
+      model: narrativeModel(process.env[LLM_MODEL_ENV]),
+      gate: gateClient(record),
+      tickets: riskTickets(store),
+      consentTasks,
+      pairing: phaseOf(record),
+      verifyKeys: record === null ? [] : [record.key],
+      signingKey: record?.key ?? null,
+      workspaceUuid: record?.workspaceUuid ?? null,
+      now: () => new Date(),
+    });
+  } catch (cause) {
+    return err({ kind: 'STORAGE_UNAVAILABLE', message: errorMessage(cause) });
+  }
 }

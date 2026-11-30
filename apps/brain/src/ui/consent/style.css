@@ -1,0 +1,22 @@
+@import '../theme.css';
+
+/* Consent-only additions: the approval footer and the progress list. */
+.approve {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.approve button.primary {
+  justify-self: end;
+}
+
+.progress {
+  display: grid;
+  gap: 4px;
+}
+
+.stale {
+  border-color: var(--warn);
+}

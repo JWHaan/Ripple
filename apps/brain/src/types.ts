@@ -1,44 +1,34 @@
 /**
  * Ripple Brain — internal contracts.
  *
- * Covers: the analysis job, the untrusted LLM output and its validation, the Jira risk ticket, and Forge KVS schemas.
- * Wire types shared with Gate live in @ripple/contracts.
+ * Covers: the analysis job, the untrusted LLM output and its validation, the Jira issues Brain
+ * opens (risk tickets and consent tasks), pairing and settings, the sealed audit log, and the
+ * Forge storage layout. Wire types shared with Gate live in @ripple/contracts.
+ *
+ * Configuration is not read from the environment: every per-installation value (pairing secret,
+ * Gate URL, workspace, risk settings) lives in Forge storage, written by the admin page.
  */
 import type {
   AnalysisKey,
   AnalyzeRequest,
   ContractVersion,
+  DiffSummary,
   ImpactNarrative,
   IsoDate,
   IsoTimestamp,
+  JiraIssueKey,
   Likelihood,
   PullRequestDescriptor,
+  RepoDescriptor,
   RiskTicket,
   RosterMember,
+  SigningKey,
+  SpaceKey,
   Verdict,
+  WorkspaceUuid,
 } from '@ripple/contracts';
-import { analysisKeyString } from '@ripple/contracts';
-
-// ---------------------------------------------------------------------------
-// Environment (set with `forge variables set`, never committed)
-// ---------------------------------------------------------------------------
-
-export const BRAIN_ENV = {
-  /** Gate's web trigger URL, from `forge webtrigger create` in apps/gate. */
-  gateApiUrl: 'RIPPLE_GATE_API_URL',
-  /** Current shared secret as `{keyId}:{secret}`. Set with `--encrypt`. */
-  signingKey: 'RIPPLE_SIGNING_KEY',
-  /** Optional previous secret, same format, accepted during rotation. */
-  previousSigningKey: 'RIPPLE_SIGNING_KEY_PREVIOUS',
-  /** Jira project that receives risk-exception tickets, e.g. `RISK`. */
-  jiraProjectKey: 'RIPPLE_JIRA_PROJECT_KEY',
-  /** Issue type name in that project, e.g. `Task`. */
-  jiraIssueType: 'RIPPLE_JIRA_ISSUE_TYPE',
-  /** Optional Forge LLM model id; when unset the first active model from `list()` is used. */
-  llmModel: 'RIPPLE_LLM_MODEL',
-  /** Site cloud id, used to build Jira space ARIs for the Teamwork Graph. Falls back to the invocation context. */
-  cloudId: 'RIPPLE_CLOUD_ID',
-} as const;
+import { analysisKeyString, prKeyString } from '@ripple/contracts';
+import type { AdminSettings } from './ui-contract.ts';
 
 /** A QUEUED/RUNNING analysis older than this is assumed dead and may be re-enqueued. */
 export const ANALYSIS_STUCK_MS = 10 * 60 * 1000;
@@ -48,6 +38,8 @@ export const ANALYSIS_QUEUE = 'ripple-analysis';
 
 /** A project lead in many teams must not make all of them owners: only the first is used. */
 export const MAX_LEAD_TEAMS = 1;
+/** Cap on the owning teams of one space; equals the wire schema's limit. */
+export const MAX_SPACE_TEAMS = 10;
 /** Cap on the size of one sign-off roster. */
 export const MAX_ROSTER_MEMBERS = 100;
 
@@ -80,7 +72,7 @@ export interface NarrativeValidation {
 }
 
 // ---------------------------------------------------------------------------
-// Jira risk-exception ticket (REST v3 `POST /rest/api/3/issue`)
+// Jira issues Brain opens (risk tickets and consent tasks), REST v3 `POST /rest/api/3/issue`
 // ---------------------------------------------------------------------------
 
 export type AdfInline =
@@ -114,8 +106,10 @@ export interface JiraCreateIssueRequest {
     readonly issuetype: { readonly name: string };
     readonly summary: string;
     readonly description: AdfDocument;
-    readonly duedate: IsoDate;
-    /** Always includes the idempotency label from `riskTicketLabel`. */
+    readonly duedate?: IsoDate | undefined;
+    /** Dropped when Jira will not assign the issue to them. */
+    readonly assignee?: { readonly id: string } | undefined;
+    /** Always includes the idempotency label. */
     readonly labels: readonly string[];
   };
 }
@@ -127,7 +121,7 @@ export interface JiraCreateIssueResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Forge KVS layout
+// Forge storage layout
 // ---------------------------------------------------------------------------
 
 export type AnalysisRecord =
@@ -143,29 +137,122 @@ export type AnalysisRecord =
       readonly v: ContractVersion;
       readonly key: AnalysisKey;
       readonly verdict: Verdict;
-      /** Kept after completion: author exclusion and the risk ticket both need it. */
+      /** Kept after completion: author exclusion, the risk ticket and the consent view need it. */
       readonly pullRequest: PullRequestDescriptor;
+      /** Absent on records written before the consent view existed. */
+      readonly diff?: DiffSummary | undefined;
+      readonly repo?: RepoDescriptor | undefined;
       /** false until Gate acknowledged the push; `/v1/verdict` covers the gap. */
       readonly pushedToGate: boolean;
       readonly updatedAt: IsoTimestamp;
     };
 
+/** An accepted-risk REQUEST. Nothing reaches Gate until a risk officer moves the ticket. */
 export interface RiskExceptionRecord {
   readonly v: ContractVersion;
   readonly key: AnalysisKey;
-  readonly acceptedBy: RosterMember;
+  readonly requester: RosterMember;
+  readonly justification: string;
+  readonly dueDate: IsoDate;
   readonly ticket: RiskTicket;
   readonly createdAt: IsoTimestamp;
+}
+
+/** The consent task for one (pull request, downstream space). Reused across commits. */
+export interface ConsentTaskRecord {
+  readonly v: ContractVersion;
+  readonly prKey: string;
+  readonly spaceKey: SpaceKey;
+  readonly issueKey: JiraIssueKey;
+}
+
+/** Which analysis a consent task currently approves. Repointed to the newest head. */
+export interface ConsentRecord {
+  readonly v: ContractVersion;
+  readonly key: AnalysisKey;
+  readonly spaceKey: SpaceKey;
+  readonly issueKey: JiraIssueKey;
+  readonly analyzedAt: IsoTimestamp;
+}
+
+/** One-time pairing code. Kept as a secret: the code and seed together derive the pairing key. */
+export interface PairingOffer {
+  readonly id: string;
+  readonly code: string;
+  readonly seed: string;
+  readonly keyId: string;
+  readonly expiresAt: IsoTimestamp;
+}
+
+/**
+ * The pairing with one Bitbucket workspace. PENDING until Gate proves itself at confirm;
+ * ACTIVE after. Stored as a secret: `key.secret` is the shared secret.
+ */
+export interface PairingRecord {
+  readonly status: 'PENDING' | 'ACTIVE';
+  readonly key: SigningKey;
+  readonly workspaceUuid: WorkspaceUuid;
+  readonly gateUrl: string;
+  readonly pairedAt: IsoTimestamp | null;
+}
+
+export type PairingPhase = 'UNPAIRED' | 'PENDING' | 'ACTIVE';
+
+export type AuditDetail = Readonly<Record<string, string | number | boolean | null>>;
+
+/** Kinds of event in Brain's own sealed log (Gate keeps its own `AuditEvent`). */
+export type BrainAuditKind =
+  | 'PAIRED'
+  | 'PAIRING_CONFIRMED'
+  | 'UNPAIRED'
+  | 'SETTINGS_CHANGED'
+  | 'OVERRIDE_REQUESTED'
+  | 'OVERRIDE_ACCEPTED'
+  | 'OVERRIDE_REFUSED'
+  | 'CONSENT_APPROVED'
+  | 'CONSENT_REFUSED';
+
+/** `seal` is HMAC over the event without `seal`, under the key named by `keyId`. */
+export interface BrainAuditEvent {
+  readonly kind: BrainAuditKind;
+  readonly at: IsoTimestamp;
+  readonly detail: AuditDetail;
+  readonly keyId: string;
+  readonly seal: string;
 }
 
 export const BRAIN_STORAGE = {
   /** -> AnalysisRecord */
   analysis: (key: AnalysisKey): string => `analysis:${analysisKeyString(key)}`,
-  /** -> RiskExceptionRecord */
+  /** -> RiskExceptionRecord, one per commit */
   exception: (key: AnalysisKey): string => `exception:${analysisKeyString(key)}`,
+  /** -> RiskExceptionRecord, indexed by the Jira issue that carries the request */
+  risk: (issueKey: JiraIssueKey): string => `risk:${issueKey}`,
+  /** -> ConsentTaskRecord */
+  consentTask: (prKey: string, spaceKey: SpaceKey): string => `consent-task:${prKey}:${spaceKey}`,
+  /** -> ConsentRecord */
+  consent: (issueKey: JiraIssueKey): string => `consent:${issueKey}`,
+  /** -> AdminSettings */
+  settings: 'settings',
+  /** -> PairingRecord (secret) */
+  pairing: 'pairing',
+  /** -> PairingOffer (secret) */
+  offer: 'pairing-offer',
+  /** single-claim markers, written with FAIL_IF_EXISTS */
+  attemptSlot: (offerId: string, n: number): string => `pairing-attempt:${offerId}:${n}`,
+  pairingUsed: (offerId: string): string => `pairing-used:${offerId}`,
+  /** -> BrainAuditEvent; one entry per event */
+  audit: (id: string): string => `audit:${id}`,
 } as const;
 
-/** Jira label that makes ticket creation idempotent even if the KVS write is lost. */
+/** Jira label that makes issue creation idempotent even if the KVS write is lost. */
 export function riskTicketLabel(key: AnalysisKey): string {
   return `ripple-${analysisKeyString(key).replace(/:/g, '-')}`;
 }
+
+/** Jira label for the consent task of one (pull request, space). */
+export function consentTaskLabel(key: AnalysisKey, spaceKey: SpaceKey): string {
+  return `ripple-consent-${prKeyString(key).replace(/:/g, '-')}-${spaceKey}`;
+}
+
+export const DEFAULT_SETTINGS: AdminSettings = { riskProjectKey: '', issueType: 'Task', overrideStatus: '', riskOfficers: [] };

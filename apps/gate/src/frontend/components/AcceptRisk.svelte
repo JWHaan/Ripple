@@ -23,15 +23,16 @@
 <section class="card">
   <header>
     <div>
-      <h2>Accept the risk instead</h2>
+      <h2>Request an override</h2>
       <p class="lede">
         Merge without the missing sign-offs. Ripple files a Jira ticket with this evidence and a due date, and
-        links it to this commit.
-        {#if !isPrAuthor}Only the PR author or the lead of the service’s Jira space can do this.{/if}
+        links it to this commit. A designated risk officer must approve that ticket in Jira before the gate
+        releases; until they do, the merge stays blocked.
+        {#if !isPrAuthor}Only the PR author or the lead of the service’s Jira space can request one.{/if}
       </p>
     </div>
     {#if !expanded}
-      <button class="ghost" onclick={() => (expanded = true)}>Accept risk…</button>
+      <button class="ghost" onclick={() => (expanded = true)}>Request override…</button>
     {/if}
   </header>
 
@@ -43,7 +44,7 @@
       }}
     >
       <label>
-        <span>Why is merging now worth the risk?</span>
+        <span>Why should the merge go ahead without these sign-offs?</span>
         <textarea bind:value={justification} rows="3" maxlength={MAX_JUSTIFICATION_CHARS} placeholder="e.g. Hotfix for an incident; mobile and reporting teams notified in #release."></textarea>
         <span class="hint">{length < MIN_JUSTIFICATION_CHARS ? `At least ${MIN_JUSTIFICATION_CHARS} characters` : `${length} / ${MAX_JUSTIFICATION_CHARS}`}</span>
       </label>
@@ -53,7 +54,7 @@
       </label>
       <div class="buttons">
         <button type="button" class="ghost" disabled={busy} onclick={() => (expanded = false)}>Cancel</button>
-        <button type="submit" class="danger" disabled={!valid || busy}>{busy ? 'Filing ticket…' : 'Accept risk and file ticket'}</button>
+        <button type="submit" class="danger" disabled={!valid || busy}>{busy ? 'Filing ticket…' : 'Request override and file ticket'}</button>
       </div>
     </form>
   {/if}

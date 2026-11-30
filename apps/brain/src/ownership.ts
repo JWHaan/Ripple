@@ -7,7 +7,8 @@
  *   4. UNRESOLVED  no lead either
  *
  * The roster (who may sign) is the project lead plus the members of the owning teams.
- * It is VERIFIED when at least one person was resolved, DEGRADED otherwise.
+ * It is VERIFIED only when every graph read succeeded and every owning team returned
+ * members. Otherwise it is DEGRADED, and only the Jira project lead may sign.
  */
 import type { AccountId, RosterMember, SignoffRoster, SpaceOwnership, TeamRef } from '@ripple/contracts';
 import type { JiraSpace, TeamGraph } from './ports.ts';
@@ -20,6 +21,8 @@ export interface ResolvedOwnership {
 
 export async function resolveOwnership(graph: TeamGraph, space: JiraSpace): Promise<ResolvedOwnership> {
   let graphFailed = false;
+  // A missing graph scope returns no members rather than an error.
+  let membersMissing = false;
   const orEmpty = <T>(result: { ok: true; value: readonly T[] } | { ok: false; error: { message: string } }, what: string): readonly T[] => {
     if (result.ok) return result.value;
     graphFailed = true;
@@ -40,14 +43,16 @@ export async function resolveOwnership(graph: TeamGraph, space: JiraSpace): Prom
   const members = new Map<AccountId, RosterMember>();
   if (space.lead !== null) members.set(space.lead.accountId, space.lead);
   for (const team of teams) {
-    for (const member of orEmpty(await graph.membersOf(team.teamAri), `membersOf ${team.displayName}`)) {
+    const found = orEmpty(await graph.membersOf(team.teamAri), `membersOf ${team.displayName}`);
+    if (found.length === 0) membersMissing = true;
+    for (const member of found) {
       if (members.size < MAX_ROSTER_MEMBERS && !members.has(member.accountId)) members.set(member.accountId, member);
     }
   }
 
   const [first, ...rest] = [...members.values()];
   const roster: SignoffRoster =
-    first === undefined
+    first === undefined || graphFailed || membersMissing
       ? { status: 'DEGRADED', reason: graphFailed ? 'GRAPH_ERROR' : 'EMPTY_RESULT' }
       : { status: 'VERIFIED', members: [first, ...rest] };
   return { ownership: { source, teams, lead: space.lead }, roster };

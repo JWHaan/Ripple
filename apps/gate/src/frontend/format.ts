@@ -1,5 +1,5 @@
-import type { Severity } from '@ripple/contracts';
-import type { GateState } from '../types.ts';
+import type { Severity, SignoffRequirement, SpaceKey, SurfaceKind } from '@ripple/contracts';
+import type { GateState, SignoffRecord } from '../types.ts';
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger' | 'ok' | 'accent';
 
@@ -19,6 +19,32 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
   HIGH: 'warn',
   CRITICAL: 'danger',
 };
+
+/** Every surface kind a finding can carry, in words a reviewer can scan. */
+export const KIND_LABEL: Record<SurfaceKind, string> = {
+  SCHEMA_MIGRATION: 'Schema migration',
+  API_CONTRACT: 'API contract',
+  AUTH_TOKEN: 'Auth or token',
+  CONFIG_CONTRACT: 'Config contract',
+  SHARED_LIBRARY: 'Shared library',
+  DECLARED_PATH: 'Declared path',
+};
+
+/** Approvals a space needs. Absent means one. */
+export const approvalsNeeded = (requirement: SignoffRequirement): number => requirement.approvals ?? 1;
+
+/** Distinct people who signed for a space. Someone who signed twice counts once. */
+export function signersFor(signoffs: readonly SignoffRecord[], spaceKey: SpaceKey): readonly SignoffRecord[] {
+  const byAccount = new Map<string, SignoffRecord>();
+  for (const signoff of signoffs) {
+    if (signoff.spaceKey === spaceKey && !byAccount.has(signoff.signer.accountId)) byAccount.set(signoff.signer.accountId, signoff);
+  }
+  return [...byAccount.values()];
+}
+
+/** A space is complete once it has its full number of distinct approvals. */
+export const isComplete = (requirement: SignoffRequirement, signoffs: readonly SignoffRecord[]): boolean =>
+  signersFor(signoffs, requirement.spaceKey).length >= approvalsNeeded(requirement);
 
 export const shortSha = (sha: string): string => sha.slice(0, 12);
 

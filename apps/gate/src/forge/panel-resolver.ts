@@ -5,9 +5,10 @@
  */
 import ResolverExport from '@forge/resolver';
 import { errorMessage } from '@ripple/contracts';
-import { acceptRisk, getPanelView, panelContextFrom, submitSignoff } from '../panel.ts';
+import { acceptRisk, getPanelView, panelContextFrom, submitSignoff, type PanelContext } from '../panel.ts';
+import type { GateDeps } from '../ports.ts';
 import type { PanelActionResult, PanelResolverApi, PanelView } from '../types.ts';
-import { loadGateDeps } from './deps.ts';
+import { loadGate } from './deps.ts';
 
 type ResolverClass = typeof ResolverExport;
 /**
@@ -19,19 +20,22 @@ const Resolver: ResolverClass = (ResolverExport as unknown as { readonly default
 
 const unavailable = (message: string): PanelView => ({ status: 'UNAVAILABLE', message });
 
-function setup(context: unknown) {
-  const deps = loadGateDeps();
-  if (!deps.ok) return { error: `Ripple is not configured: ${deps.error.missing} is not set.` } as const;
+type Ready = { readonly deps: GateDeps; readonly context: PanelContext };
+
+/** Establishes the paired deps and the invocation's PR and viewer, or says why it cannot. */
+async function setup(context: unknown): Promise<{ readonly error: string } | Ready> {
+  const loaded = await loadGate();
+  if (loaded.kind === 'UNPAIRED') return { error: 'Ripple is not paired with Jira yet. Pair it in Ripple\'s Bitbucket settings.' };
   const parsed = panelContextFrom(context);
-  if (!parsed.ok) return { error: 'Ripple could not identify this pull request or viewer.' } as const;
-  return { deps: deps.value, context: parsed.value } as const;
+  if (!parsed.ok) return { error: 'Ripple could not identify this pull request or viewer.' };
+  return { deps: loaded.deps, context: parsed.value };
 }
 
 const failedAction = (message: string): PanelActionResult => ({ ok: false, reason: 'UNAVAILABLE', message, view: unavailable(message) });
 
 const resolver = new Resolver()
   .define<unknown, PanelResolverApi['getPanelView']['result']>('getPanelView', async ({ context }) => {
-    const ready = setup(context);
+    const ready = await setup(context);
     if ('error' in ready) return unavailable(ready.error);
     try {
       return await getPanelView(ready.deps, ready.context);
@@ -41,7 +45,7 @@ const resolver = new Resolver()
     }
   })
   .define<unknown, PanelResolverApi['submitSignoff']['result']>('submitSignoff', async ({ context, payload }) => {
-    const ready = setup(context);
+    const ready = await setup(context);
     if ('error' in ready) return failedAction(ready.error);
     try {
       const result = await submitSignoff(ready.deps, ready.context, payload);
@@ -53,7 +57,7 @@ const resolver = new Resolver()
     }
   })
   .define<unknown, PanelResolverApi['acceptRisk']['result']>('acceptRisk', async ({ context, payload }) => {
-    const ready = setup(context);
+    const ready = await setup(context);
     if ('error' in ready) return failedAction(ready.error);
     try {
       const result = await acceptRisk(ready.deps, ready.context, payload);

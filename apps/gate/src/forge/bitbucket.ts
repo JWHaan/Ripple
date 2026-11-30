@@ -12,7 +12,8 @@ import {
   type Result,
 } from '@ripple/contracts';
 import { z } from 'zod';
-import type { BitbucketError, BitbucketPort } from '../ports.ts';
+import { contributorsOf, type RawCommit } from '../contributors.ts';
+import type { BitbucketError, BitbucketPort, Contributors } from '../ports.ts';
 import type { PullRequestSnapshot } from '../types.ts';
 
 const pullRequestSchema = z.object({
@@ -32,6 +33,23 @@ const pullRequestSchema = z.object({
 });
 
 const commitSchema = z.object({ hash: z.string() });
+
+const MAX_COMMIT_PAGES = 10;
+
+const commitsPageSchema = z.object({
+  values: z.array(
+    z.object({
+      message: z.string(),
+      author: z
+        .object({
+          raw: z.string().optional(),
+          user: z.object({ account_id: z.string().optional(), display_name: z.string().optional() }).optional(),
+        })
+        .nullish(),
+    }),
+  ),
+  next: z.string().optional(),
+});
 
 function failure(status: number, what: string): BitbucketError {
   const kind =
@@ -127,5 +145,29 @@ export const bitbucket: BitbucketPort = {
     if (response.value.status === 404) return ok(null);
     if (!response.value.ok) return err(failure(response.value.status, 'read file'));
     return ok(await response.value.text());
+  },
+
+  async getContributors(snapshot: PullRequestSnapshot): Promise<Result<Contributors, BitbucketError>> {
+    const ws = wrap(snapshot.ref.workspaceUuid);
+    const repo = wrap(snapshot.ref.repoUuid);
+    const commits: RawCommit[] = [];
+    // Pages are requested by number. The `next` link is only a signal that another page exists.
+    for (let page = 1; ; page += 1) {
+      if (page > MAX_COMMIT_PAGES) return err({ kind: 'TOO_MANY_PAGES', message: `pull request has more than ${MAX_COMMIT_PAGES} pages of commits` });
+      const response = await call(
+        () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/pullrequests/${snapshot.ref.prId}/commits?page=${page}&pagelen=50`),
+        'read commits',
+      );
+      if (!response.ok) return response;
+      if (!response.value.ok) return err(failure(response.value.status, 'read commits'));
+      const body: unknown = await response.value.json();
+      const decoded = decodeValue(commitsPageSchema, body);
+      if (!decoded.ok) return err({ kind: 'MALFORMED', message: `commits payload: ${decoded.error.message}` });
+      commits.push(...decoded.value.values);
+      if (decoded.value.next === undefined) break;
+    }
+    const folded = contributorsOf(commits);
+    if (!folded.ok) return err({ kind: 'MALFORMED', message: folded.error });
+    return ok(folded.value);
   },
 };

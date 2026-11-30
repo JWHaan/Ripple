@@ -1,15 +1,12 @@
-# Ripple — pre-merge blast radius & accountability gate
+# Ripple — the teams your change affects must agree before it merges
 
-Ripple runs on Bitbucket Cloud pull requests and answers one question before merge:
-**what else could this change break, who owns that, and have they signed off?**
+Ripple runs on Bitbucket Cloud pull requests. A repository declares in `ripple.yml` which Jira
+spaces depend on it. When a pull request changes something sensitive, Ripple resolves who owns
+those spaces through the **Atlassian Teamwork Graph** and blocks the merge with a native Bitbucket
+merge check until the owners have signed **that exact commit**, in Bitbucket or in Jira. The only
+other way through is a Jira override approved by a designated risk officer, never by an author.
 
-When a PR touches a cross-cutting surface (a migration, an API contract, token handling…),
-Ripple reads the repository's declared downstream Jira spaces, resolves who owns each one
-through the **Atlassian Teamwork Graph**, and blocks the merge with a native Bitbucket
-merge check until every owning team has signed off on the current commit — or the author
-accepts the risk, which files a Jira ticket and leaves an audit trail.
-
-Typo fixes, docs and tests pass silently: no panel noise, no cross-app traffic.
+Typo fixes, docs and tests pass silently, unless `ripple.yml` names their path.
 
 Built on Atlassian Forge for **Codegeist 2026** (Apps for Software Teams · Teamwork Graph).
 
@@ -45,18 +42,20 @@ sequenceDiagram
   B->>B: Forge LLM explains impact (validated, never decides)
   B->>G: POST /v1/verdict (owners + sign-off rosters)
   BB->>G: merge check (on-code-pushed / on-reviewer-status-changed / on-merge)
-  G-->>BB: PASS / FAIL from Gate storage only
+  G-->>BB: PASS / FAIL from the stored record
 ```
 
 ### The deterministic core
 
 - **The merge decision is a lookup table**, `MERGE_OUTCOME` in
   [`apps/gate/src/types.ts`](apps/gate/src/types.ts). It never reads LLM output.
-- **The merge check reads Gate storage only.** It makes no call to Brain, so trigger lag
-  or a slow LLM can delay analysis but can never let an unanalysed commit through: a
-  missing record for the current head SHA is `ANALYSIS_PENDING` → FAIL.
+- **The merge check decides from the stored record for the current commit.** A decided commit
+  needs no call to Brain. An unseen, stale or retryable one is evaluated on the spot, which can
+  send Brain an analysis request; a sensitive change in a declared repository then stays `ANALYSIS_PENDING` or
+  `ANALYSIS_FAILED` → FAIL until a verdict is stored, so trigger lag or a slow LLM cannot let it through.
 - **Everything is keyed by the full 40-character head SHA.** A new push invalidates
-  sign-offs and accepted risk for gating; the audit log is append-only.
+  sign-offs and accepted risk for gating; the audit log is append-only. Each head is also bound
+  to the destination branch it was analysed against: retargeting the PR blocks until a new commit.
 - **The LLM only explains.** Forge LLMs (Claude, Atlassian-hosted) write the impact
   narrative; [`narrative.ts`](apps/brain/src/narrative.ts) drops any claim about a space
   Brain did not resolve. Nothing it says changes who must sign off.
@@ -69,16 +68,18 @@ sequenceDiagram
 | `ANALYSIS_FAILED` | FAIL | Analysis failed after retries (fail-closed) |
 | `SIGNOFF_REQUIRED` | FAIL | Downstream owners still have to sign |
 | `CLEARED` | PASS | Every required space signed off on this commit |
-| `RISK_ACCEPTED` | PASS | Author accepted risk; Jira ticket filed and linked |
+| `RISK_ACCEPTED` | PASS | A risk officer approved the override ticket for this commit |
 
 ## Detection rules (D1–D6)
 
 Stage 1 runs in Gate with no network, no LLM and no randomness
 ([`noise-gate.ts`](apps/gate/src/noise-gate.ts)). Tests, fixtures, docs, lockfiles, images
-and comment-only changes are ignored.
+and comment-only changes are ignored, except that API contract files count even under `docs/`,
+`spec/` or `examples/`. A rename is judged by both its old and new path.
 
 | Rule | Surface | Method | Severity |
 |---|---|---|---|
+| **D0** ripple-config / unread-diff | Root `ripple.yml`; any diff over 2 MB (the unread part counts as sensitive) | path / size | CRITICAL |
 | **D1** schema-migration | `migrations/`, `db/migrate/`, `alembic/versions/`, Flyway/Liquibase, `schema.prisma`, `*.sql` | path | HIGH |
 | **D2** api-contract | OpenAPI/Swagger specs, `*.graphql`, `*.gql`, `*.proto`, `*.avsc`, `*.thrift` | path | HIGH |
 | **D3** auth-token | `auth/`, `oauth/`, `session/`, `token/`, `jwt/`, `security/`, `identity/` … | path | HIGH |
@@ -114,9 +115,10 @@ sign for it*. All calls are in [`apps/brain/src/forge/team-graph.ts`](apps/brain
   3. `LEAD_ONLY` — no team → the project lead alone
   4. `UNRESOLVED` — no lead either
 
-  The roster is the project lead plus the owning teams' members. Because a missing graph
-  scope returns *empty* data rather than an error, an empty roster is marked `DEGRADED`
-  (unverifiable), never treated as "nobody owns this" and never as a silent pass.
+  The roster is the project lead plus the owning teams' members, read across every result
+  page (up to 10 teams and 100 people). Because a missing graph scope returns *empty* data
+  rather than an error, the roster is `VERIFIED` only if every graph read succeeded and every
+  owning team returned members. Otherwise it is `DEGRADED`: only the project lead may sign.
 
 ## Dependencies as code: `ripple.yml`
 
@@ -127,31 +129,53 @@ repository root:
 service:
   id: auth-service
   jiraSpaceKey: PLAT
-downstream: [MPLAT, MOB, SECOPS]
+downstream:
+  - SECOPS                                             # any sensitive change, one approval
+  - { space: MOB, approvals: 2, paths: ['api/**'] }    # only these paths, two different people
 ```
+
+A space without `paths` is affected by any detected surface. A space with `paths` is affected by
+any change under them, docs and tests included. An edit to `ripple.yml`, or a diff too large to
+read in full, affects every space. Globs support `*`, `**` and `?`; unknown keys, forms that could
+never match and conflicting duplicates make the file invalid, which blocks.
 
 Gate reads it from the PR's **destination branch** first, so a PR cannot shrink its own
 blast radius by editing the file. The PR head is used only when the destination has no
-declaration yet. An invalid file fails closed.
+declaration yet. An invalid file fails closed, except for a PR whose only sensitive change is
+`ripple.yml` itself, so a broken file can be repaired. Editing `ripple.yml` is itself a finding and
+needs sign-off from the owners the destination branch currently names.
 
-## Sign-off and accept-risk rules
+## Consent rules
 
-Enforced by Brain ([`decisions.ts`](apps/brain/src/decisions.ts)) and applied by Gate:
+Enforced by Brain ([`decisions.ts`](apps/brain/src/decisions.ts),
+[`override.ts`](apps/brain/src/override.ts)) and re-verified by Gate at every merge check:
 
-- The PR author can never sign off on any space, whatever roster they are on.
-- A sign-off must come from the `VERIFIED` roster of a space that requires one. A
-  `DEGRADED` roster accepts any non-author signer, and the sign-off is flagged as unverified.
-- Risk may be accepted only by the PR author or the lead of the changed service's Jira
-  space, with a justification. It always files a Jira ticket (idempotent: an existing
-  ticket for the same PR and commit is reused) and the merge check then passes with the
-  ticket visible.
+- **Nobody signs their own change.** The author and everyone who wrote or co-authored a commit is
+  excluded, by account id, or by name where Git records only a name.
+- **Only verified owners sign.** If ownership cannot be verified, nobody can, the project lead
+  included: the merge fails with `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER`.
+- **Sign-offs bind to one commit.** Any push voids them, and any override.
+- **Overrides need a risk officer.** The author or service lead can only *request* one, with a
+  justification; this files a Jira ticket. The gate opens when an account on the risk officer list
+  moves that ticket to the configured status. An officer who requested it, or who worked on the
+  change, is refused.
+- **Consent tasks.** Each affected space gets one Jira task per pull request, with an impact card
+  and **Approve & Sign**. It follows the same rules as the Bitbucket panel.
 
 ## Security
 
-- **Every inter-app request is signed** with HMAC-SHA256
-  ([`packages/contracts/src/signing.ts`](packages/contracts/src/signing.ts)): key id,
-  timestamp (±5 min), nonce and signature headers (`x-ripple-*`). The shared secret is a
-  Forge encrypted variable in both apps, with a previous key accepted during rotation.
+- **Pairing.** A Jira admin generates a single-use connection string (valid 15 minutes, five
+  guesses in total) and it is pasted once into Bitbucket. Both apps prove they hold the new secret
+  before either becomes active. Each workspace gets its own secret, in Forge secret storage. An
+  active pairing can be released only from Jira, so nobody in Bitbucket can re-point the gate.
+- **Every request is signed** with HMAC-SHA256 ([`signing.ts`](packages/contracts/src/signing.ts)),
+  timestamped, and bound to the paired workspace. Redeeming a code is the one unsigned route.
+- **Attestations** ([`attest.ts`](packages/contracts/src/attest.ts)). Verdicts, sign-offs and
+  overrides carry an HMAC that Gate checks on receipt and again at every merge check, so editing a
+  stored record blocks the merge. They show that the paired Jira app recorded the decision. They
+  are not personal signatures: nobody holds a private key, and either app could compute one.
+- **Audit events** are HMAC-sealed and written once. Editing one is detectable; Forge storage
+  cannot prevent or prove a deletion.
 - **Data minimisation:** only a diff summary (findings with short, redacted excerpts)
   crosses to Brain, never the raw diff.
 - **Payloads are schema-decoded** on both sides ([`schemas.ts`](packages/contracts/src/schemas.ts)),
@@ -173,11 +197,10 @@ The sandbox at **one-atlas-hfre** has both apps installed, the demo repository
 2. Within a minute or two the panel shows the downstream spaces, the owning teams, how
    ownership was resolved (`SPACE_TEAM` / `LEAD_TEAM` / `LEAD_ONLY`), who may sign, and
    the LLM impact narrative.
-3. As a member of a downstream roster, click **Sign off**. Once every space has signed,
-   the merge check passes.
-4. Alternatively, as the PR author, choose **Accept risk** with a justification. A Jira
-   ticket is created in the configured project and the merge check passes, showing the
-   ticket key.
+3. As a member of a downstream roster, click **Sign off** in the panel, or **Approve & Sign** on the
+   consent task in Jira. Once every space has its approvals, the merge check passes.
+4. Alternatively, as the author, choose **Request override**. The merge stays blocked until a risk
+   officer moves the Jira ticket to the configured status.
 5. Push another commit: sign-offs reset for the new head SHA.
 6. Negative control: a PR that only edits a README passes silently with no panel content.
 
@@ -185,10 +208,10 @@ The sandbox at **one-atlas-hfre** has both apps installed, the demo repository
 
 - Blocking requires the check to be marked **Required**, which is a Bitbucket Premium
   feature. On other plans the check runs and reports but does not block.
-- Gate and Brain are paired per Forge environment through variables
-  (`RIPPLE_BRAIN_API_URL`, `RIPPLE_GATE_API_URL`, `RIPPLE_SIGNING_KEY`). Installing the
-  apps on a different site and workspace needs its own pairing, which is why the sandbox
-  above is the recommended path.
+- Overrides need a risk project, a status and at least one risk officer on the Ripple admin page.
+  Until then nobody can override.
+- Pull requests with more than 500 commits are blocked: their authors cannot all be checked.
+- Re-pairing makes a new secret, so commits decided earlier must be pushed again.
 - Teamwork Graph is in Preview, and newly linked teams can take a few minutes to appear.
 
 ## Repository layout
@@ -221,18 +244,15 @@ cd apps/brain && npx forge deploy -e development --non-interactive
 cd apps/gate && npx forge deploy -e development --non-interactive
 ```
 
-Configure each environment with `forge variables set` (secrets with `--encrypt`):
+Install both apps, then pair them:
 
-| App | Variable | Value |
-|---|---|---|
-| Gate | `RIPPLE_BRAIN_API_URL` | Brain's web trigger URL (`forge webtrigger create` in `apps/brain`) |
-| Brain | `RIPPLE_GATE_API_URL` | Gate's web trigger URL |
-| both | `RIPPLE_SIGNING_KEY` | `{keyId}:{secret}`, same value in both apps, encrypted |
-| both | `RIPPLE_SIGNING_KEY_PREVIOUS` | optional, the previous key during rotation |
-| Brain | `RIPPLE_JIRA_PROJECT_KEY` | Jira project for accepted-risk tickets |
-| Brain | `RIPPLE_JIRA_ISSUE_TYPE` | optional, defaults to `Task` |
-| Brain | `RIPPLE_LLM_MODEL` | optional, defaults to the first active Forge LLM model |
-| Brain | `RIPPLE_CLOUD_ID` | optional, site cloud id for space ARIs (falls back to the invocation context) |
+1. **Jira** → Apps → Ripple → **Generate pairing code**, and copy the connection string.
+2. **Bitbucket** → Workspace settings → Ripple → paste it → **Pair**. It shows
+   *Pairing Status: ACTIVE & VERIFIED*.
+3. **Jira** → Ripple: set the risk project, override status and risk officers.
+
+`RIPPLE_LLM_MODEL` (Brain, optional) picks the Forge LLM model. No other variable is used; the old
+`RIPPLE_*_API_URL` and `RIPPLE_SIGNING_KEY*` variables can be unset.
 
 After installing Gate, a workspace admin enables **Custom merge checks** and marks
 **Ripple blast-radius gate** as Required.

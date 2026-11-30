@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SignoffRequirement, SpaceKey } from '@ripple/contracts';
   import type { SignoffRecord, ViewerContext } from '../../types.ts';
-  import { formatDate } from '../format.ts';
+  import { approvalsNeeded, formatDate, isComplete, signersFor } from '../format.ts';
 
   let {
     requirements,
@@ -20,7 +20,7 @@
     onSignoff: (spaceKey: SpaceKey) => void;
   } = $props();
 
-  const signedFor = (key: SpaceKey) => signoffs.find((signoff) => signoff.spaceKey === key);
+  const completeCount = $derived(requirements.filter((requirement) => isComplete(requirement, signoffs)).length);
 
   function owners(requirement: SignoffRequirement): string {
     const teams = requirement.ownership.teams.map((team) => team.displayName);
@@ -37,16 +37,20 @@
 
   /** Why the viewer cannot sign this space, or null when they can. Brain re-checks either way. */
   function blocker(requirement: SignoffRequirement): string | null {
+    if (requirement.roster.status === 'DEGRADED') return 'Nobody can sign: ownership could not be verified';
     if (viewer.isPrAuthor) return 'Authors can’t sign their own change';
-    if (requirement.roster.status === 'DEGRADED') return null;
-    return viewer.rosterSpaceKeys.includes(requirement.spaceKey) ? null : 'Only the owning team can sign';
+    if (!viewer.rosterSpaceKeys.includes(requirement.spaceKey)) return 'Only the owning team can sign';
+    if (signersFor(signoffs, requirement.spaceKey).some((signoff) => signoff.signer.accountId === viewer.accountId)) {
+      return 'You have already signed for this space';
+    }
+    return null;
   }
 </script>
 
 <section class="card">
   <header>
     <h2>Downstream sign-offs</h2>
-    <span class="meta">{signoffs.length} of {requirements.length} signed</span>
+    <span class="meta">{completeCount} of {requirements.length} signed</span>
   </header>
 
   {#if requirements.length === 0}
@@ -54,9 +58,11 @@
   {:else}
     <ul>
       {#each requirements as requirement (requirement.spaceKey)}
-        {@const signed = signedFor(requirement.spaceKey)}
+        {@const signers = signersFor(signoffs, requirement.spaceKey)}
+        {@const needed = approvalsNeeded(requirement)}
+        {@const complete = isComplete(requirement, signoffs)}
         {@const why = blocker(requirement)}
-        <li class:signed={signed !== undefined}>
+        <li class:complete>
           <div class="who">
             <div class="title">
               <code class="space">{requirement.spaceKey}</code>
@@ -66,17 +72,25 @@
               {owners(requirement)}
               <span class="faint">· {SOURCE_NOTE[requirement.ownership.source]}</span>
             </div>
+            <div class="progress">
+              {signers.length} of {needed} approval{needed === 1 ? '' : 's'}
+              {#if signers.length > 0}
+                <span class="faint">· signed by {signers.map((signoff) => signoff.signer.displayName).join(', ')}</span>
+              {/if}
+            </div>
             {#if requirement.roster.status === 'DEGRADED'}
-              <div class="degraded">Ownership could not be verified. Anyone except the author can sign, and the sign-off is flagged.</div>
+              <div class="degraded">
+                Ownership could not be verified, so nobody can sign this space. Only a risk officer can release the merge, through an approved override.
+              </div>
             {/if}
           </div>
 
           <div class="action">
-            {#if signed !== undefined}
-              <span class="done">✓ {signed.signer.displayName}</span>
-              <span class="faint small">{formatDate(signed.signedAt)}{signed.authorization === 'UNVERIFIED_ROSTER_DEGRADED' ? ' · unverified' : ''}</span>
+            {#if complete}
+              <span class="done">✓ Complete</span>
+              <span class="faint small">{formatDate(signers[signers.length - 1]?.signedAt ?? '')}</span>
             {:else if !open}
-              <span class="faint">Not signed</span>
+              <span class="faint">Not open for sign-off</span>
             {:else if why !== null}
               <span class="faint small">{why}</span>
             {:else}
@@ -135,7 +149,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-inner);
   }
-  li.signed {
+  li.complete {
     border-color: color-mix(in srgb, var(--ok) 35%, var(--border));
   }
   .who {
@@ -156,6 +170,11 @@
   }
   .owners {
     color: var(--muted);
+  }
+  .progress {
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
   }
   .degraded {
     margin-top: 6px;

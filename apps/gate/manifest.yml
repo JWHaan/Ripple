@@ -25,15 +25,16 @@ modules:
         - avi:bitbucket:created:pullrequest
         - avi:bitbucket:updated:pullrequest
 
-  # The deterministic gate. Reads Gate storage only; makes no call to Brain on the merge path.
+  # The deterministic gate. Decides from the stored record; only an undecided commit can
+  # cause an analysis request to Brain.
   bitbucket:mergeCheck:
     - key: ripple-merge-check
       function: merge-check-fn
       name: Ripple blast-radius gate
       description: >-
         Blocks merge until every downstream owning team has signed off on the
-        current commit, or the author has accepted the risk and a Jira ticket
-        has been filed.
+        current commit, or a designated risk officer has approved the Jira
+        override ticket for it.
       # on-reviewer-status-changed re-reads the stored gate when someone approves, so the
       # native check reflects a sign-off or accepted risk without another push.
       triggers:
@@ -42,7 +43,8 @@ modules:
         - on-merge
 
   # PR overview panel: Custom UI (Svelte, src/frontend) built into dist/panel by `npm run bundle`.
-  # The resolver reads Gate storage only and relays sign-off / accept-risk to Brain.
+  # The resolver runs the same evaluation as the merge check and relays sign-off and override
+  # requests to Brain.
   bitbucket:repoPullRequestOverviewPanel:
     - key: ripple-panel
       title: Ripple — blast radius
@@ -50,9 +52,18 @@ modules:
       resolver:
         function: panel-resolver-fn
 
-  # Inbound half of the inter-app contract: Brain -> Gate `POST /v1/verdict`.
-  # Public URL; every request is authenticated in-handler with HMAC-SHA256
-  # (packages/contracts/src/signing.ts).
+  # Workspace settings page: shows and changes the pairing with the Brain site. Custom UI
+  # (plain TypeScript, src/settings-ui) built into dist/settings. Forge does not promise
+  # that only admins see it, so an active pairing can be released from Jira alone.
+  bitbucket:workspaceSettingsMenuPage:
+    - key: ripple-settings
+      title: Ripple
+      resource: settings-ui
+      resolver:
+        function: settings-resolver-fn
+
+  # Inbound half of the inter-app contract: Brain -> Gate (verdict, decision, status,
+  # ping, unpair). Public URL; every request is authenticated in-handler with HMAC-SHA256 (packages/contracts/src/signing.ts).
   webtrigger:
     - key: gate-api
       function: gate-api-fn
@@ -69,10 +80,14 @@ modules:
       handler: index.panelResolver
     - key: gate-api-fn
       handler: index.gateApi
+    - key: settings-resolver-fn
+      handler: index.settingsResolver
 
 resources:
   - key: panel-ui
     path: dist/panel
+  - key: settings-ui
+    path: dist/settings
 
 permissions:
   scopes:

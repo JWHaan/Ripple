@@ -6,20 +6,24 @@ import {
   analysisKeySchema,
   apiError,
   decodeValue,
+  type Verdict,
   type WebTriggerRequestShape,
   type WebTriggerResponseShape,
-  type Verdict,
 } from '@ripple/contracts';
 import { z } from 'zod';
 import { loadBrainDeps } from './forge/deps.ts';
 import { store } from './forge/store.ts';
+import { handleIssueUpdated } from './override.ts';
 import { handleBrainRequest } from './router.ts';
 import { runAnalysisJob } from './worker.ts';
 
+export { adminResolver } from './forge/admin-resolver.ts';
+export { consentResolver } from './forge/consent-resolver.ts';
+
 export async function brainApi(request: WebTriggerRequestShape, context: unknown): Promise<WebTriggerResponseShape> {
-  const deps = loadBrainDeps(context, null);
+  const deps = await loadBrainDeps(context, null);
   if (!deps.ok) {
-    console.error(`ripple brain misconfigured: ${deps.error.missing} is not set`);
+    console.error(`ripple brain could not load its state: ${deps.error.message}`);
     return apiError('INTERNAL', 'brain is not configured');
   }
   return handleBrainRequest(deps.value, request);
@@ -37,9 +41,9 @@ export async function runAnalysis(event: unknown, context: unknown): Promise<voi
   const record = await store.getAnalysis(key);
   const author = record !== null && record.state !== 'COMPLETE' ? record.request.pullRequest.authorAccountId : null;
 
-  const deps = loadBrainDeps(context, author);
+  const deps = await loadBrainDeps(context, author);
   if (!deps.ok) {
-    console.error(`ripple brain misconfigured: ${deps.error.missing} is not set`);
+    console.error(`ripple brain could not load its state: ${deps.error.message}`);
     return;
   }
   const outcome = await runAnalysisJob(deps.value, key);
@@ -49,6 +53,16 @@ export async function runAnalysis(event: unknown, context: unknown): Promise<voi
       : `analysis skipped: ${outcome.reason}`,
   );
   if (outcome.kind === 'DONE') for (const line of describeVerdict(outcome.verdict)) console.log(`  ${line}`);
+}
+
+/** Jira `avi:jira:updated:issue`: a risk officer moving an override request releases the gate. */
+export async function onIssueUpdated(event: unknown, context: unknown): Promise<void> {
+  const deps = await loadBrainDeps(context, null);
+  if (!deps.ok) {
+    console.error(`ripple brain could not load its state: ${deps.error.message}`);
+    return;
+  }
+  await handleIssueUpdated(deps.value, event);
 }
 
 /** One line per downstream space: how ownership resolved and who may sign. Names only, no ids. */

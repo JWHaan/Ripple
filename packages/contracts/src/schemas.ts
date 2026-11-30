@@ -18,9 +18,10 @@ import {
   parseWorkspaceUuid,
 } from './ids.ts';
 import { err, ok, type Result } from './result.ts';
-import type { Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
+import type { PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
 import {
   CONTRACT_VERSION,
+  MAX_APPROVALS,
   MAX_DOWNSTREAM_SPACES,
   MAX_EXCERPT_CHARS,
   MAX_FINDINGS,
@@ -85,7 +86,7 @@ export const analysisKeySchema: z.ZodType<AnalysisKey> = z.object({
 
 const surfaceFinding = z.object({
   ruleId: text(100),
-  kind: z.enum(['SCHEMA_MIGRATION', 'API_CONTRACT', 'AUTH_TOKEN', 'CONFIG_CONTRACT', 'SHARED_LIBRARY']),
+  kind: z.enum(['SCHEMA_MIGRATION', 'API_CONTRACT', 'AUTH_TOKEN', 'CONFIG_CONTRACT', 'SHARED_LIBRARY', 'DECLARED_PATH']),
   method: z.enum(['PATH_PATTERN', 'CONTENT_PATTERN', 'SPEC_AWARE']),
   severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']),
   filePath: text(1000),
@@ -102,10 +103,13 @@ const diffSummary: z.ZodType<DiffSummary> = z.object({
   truncated: z.boolean(),
 });
 
+const approvals = z.number().int().min(1).max(MAX_APPROVALS);
+
 const serviceDeclaration: z.ZodType<ServiceDeclaration> = z.object({
   id: z.string().min(1).max(100),
   spaceKey,
   downstream: z.array(spaceKey).max(MAX_DOWNSTREAM_SPACES),
+  approvals: z.record(z.string(), approvals).optional(),
   configPath: text(200),
   configSource: z.enum(['DESTINATION_BRANCH', 'PR_HEAD']),
 });
@@ -114,6 +118,8 @@ const pullRequestDescriptor: z.ZodType<PullRequestDescriptor> = z.object({
   title: text(1000),
   url: z.url(),
   authorAccountId: accountId.nullable(),
+  authorDisplayName: text(300).optional(),
+  coAuthors: z.object({ accountIds: z.array(accountId).max(1000), names: z.array(text(300)).max(1000) }).optional(),
   sourceBranch: text(500),
   destinationBranch: text(500),
 });
@@ -146,6 +152,8 @@ const impactNarrative: z.ZodType<ImpactNarrative> = z.discriminatedUnion('status
   }),
 ]);
 
+const attestation = z.object({ keyId: text(32), mac: z.string().regex(/^[0-9a-f]{64}$/) });
+
 const verdictBase = { v: version, key: analysisKeySchema, analyzedAt: isoTimestamp };
 
 export const verdictSchema: z.ZodType<Verdict> = z.discriminatedUnion('status', [
@@ -155,9 +163,10 @@ export const verdictSchema: z.ZodType<Verdict> = z.discriminatedUnion('status', 
     service: serviceDeclaration,
     impacted: z.array(z.object({ spaceKey, name: text(300), ownership: spaceOwnership })).max(MAX_DOWNSTREAM_SPACES),
     signoffRequirements: z
-      .array(z.object({ spaceKey, spaceName: text(300), ownership: spaceOwnership, roster: signoffRoster }))
+      .array(z.object({ spaceKey, spaceName: text(300), ownership: spaceOwnership, roster: signoffRoster, approvals: approvals.optional() }))
       .max(MAX_DOWNSTREAM_SPACES),
     narrative: impactNarrative,
+    attestation: attestation.optional(),
   }),
   z.object({
     ...verdictBase,
@@ -200,6 +209,7 @@ const rejection = z.enum([
   'AUTHOR_UNKNOWN',
   'NOT_ON_ROSTER',
   'SPACE_NOT_REQUIRED',
+  'UNVERIFIABLE_DOWNSTREAM_OWNER',
   'NOT_AUTHORIZED',
   'ANALYSIS_NOT_COMPLETE',
   'STALE_HEAD',
@@ -222,10 +232,11 @@ export const acceptRiskRequestSchema: z.ZodType<AcceptRiskRequest> = z.object({
   actor: rosterMember,
   justification,
   dueDate: isoDate,
+  outstandingSpaces: z.array(spaceKey).max(MAX_DOWNSTREAM_SPACES).optional(),
 });
 
 export const acceptRiskResponseSchema: z.ZodType<AcceptRiskResponse> = z.discriminatedUnion('outcome', [
-  z.object({ ...keyed, outcome: z.literal('RECORDED'), ticket: riskTicket, created: z.boolean(), gateState }),
+  z.object({ ...keyed, outcome: z.literal('RECORDED'), ticket: riskTicket, created: z.boolean(), gateState: z.literal('SIGNOFF_REQUIRED') }),
   rejected,
 ]);
 
@@ -235,18 +246,20 @@ export const decisionSchema: z.ZodType<Decision> = z.discriminatedUnion('type', 
     key: analysisKeySchema,
     spaceKey,
     signer: rosterMember,
-    authorization: z.enum(['ROSTER_MEMBER', 'UNVERIFIED_ROSTER_DEGRADED']),
+    authorization: z.literal('ROSTER_MEMBER'),
     decidedAt: isoTimestamp,
+    attestation,
   }),
   z.object({
     type: z.literal('RISK_ACCEPTED'),
     key: analysisKeySchema,
     acceptedBy: rosterMember,
-    acceptedAs: z.enum(['PR_AUTHOR', 'SERVICE_LEAD']),
+    acceptedAs: z.literal('RISK_OFFICER'),
     justification,
     dueDate: isoDate,
     ticket: riskTicket,
     decidedAt: isoTimestamp,
+    attestation,
   }),
 ]);
 
@@ -268,6 +281,18 @@ export const verdictPushResponseSchema: z.ZodType<VerdictPushResponse> = z.discr
   z.object({ ...keyed, outcome: z.literal('STALE_SHA') }),
 ]);
 
+export const pairRequestSchema: z.ZodType<PairRequest> = z.object({ v: version, code: text(16), workspaceUuid, gateUrl: text(600) });
+export const pairResponseSchema: z.ZodType<PairResponse> = z.object({ v: version, keyId: text(32), secret: z.string().regex(/^[0-9a-f]{64}$/) });
+export const pairProofRequestSchema: z.ZodType<PairProofRequest> = z.object({ v: version, workspaceUuid, nonce: z.string().min(16).max(64) });
+export const pairProofResponseSchema: z.ZodType<PairProofResponse> = z.object({ v: version, proof: z.string().regex(/^[0-9a-f]{64}$/) });
+export const statusRequestSchema: z.ZodType<StatusRequest> = z.object(keyed);
+export const statusResponseSchema: z.ZodType<StatusResponse> = z.object({
+  ...keyed,
+  current: z.boolean(),
+  state: text(50),
+  signed: z.array(z.object({ spaceKey, signer: rosterMember })).max(MAX_DOWNSTREAM_SPACES * MAX_APPROVALS),
+});
+
 export const apiErrorResponseSchema: z.ZodType<ApiErrorResponse> = z.object({
   v: version,
   error: z.object({
@@ -280,6 +305,8 @@ export const apiErrorResponseSchema: z.ZodType<ApiErrorResponse> = z.object({
       'ANALYSIS_NOT_FOUND',
       'JIRA_FAILED',
       'GATE_PUSH_FAILED',
+      'NOT_PAIRED',
+      'PAIRING_REFUSED',
       'INTERNAL',
     ]),
     message: text(2000),

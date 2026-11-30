@@ -15,6 +15,7 @@
     "src/**/*.tsx"
   ],
   "exclude": [
-    "src/frontend/**"
+    "src/frontend/**",
+    "src/settings-ui/**"
   ]
 }

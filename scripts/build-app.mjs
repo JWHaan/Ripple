@@ -55,6 +55,52 @@ if (problems.length > 0) {
 }
 console.log(`${app}: dist/index.js ${(bundle.length / 1024).toFixed(0)} kB, ${inputs.length} modules, contracts inlined`);
 
+// Custom UI pages are plain TypeScript. Each page is bundled by esbuild from its main.ts and
+// style.css into index.html + main.js + style.css, all referenced by relative URLs, because Forge
+// serves every resource from its own path and its CSP allows no inline script or style.
+const pages = {
+  gate: [{ name: 'settings', dir: 'apps/gate/src/settings-ui' }],
+  brain: [
+    { name: 'admin', dir: 'apps/brain/src/ui/admin' },
+    { name: 'consent', dir: 'apps/brain/src/ui/consent' },
+  ],
+}[app];
+for (const page of pages) {
+  const sourceDir = `${root}${page.dir}`;
+  const pageDir = `${outdir}/${page.name}`;
+  const pageBuild = await build({
+    entryPoints: [`${sourceDir}/main.ts`, `${sourceDir}/style.css`],
+    outdir: pageDir,
+    bundle: true,
+    platform: 'browser',
+    target: 'es2022',
+    format: 'esm',
+    legalComments: 'none',
+    sourcemap: false,
+    metafile: true,
+    logLevel: 'warning',
+  });
+  // The source page names main.ts (so editors and tsc resolve it); the built page names main.js.
+  const html = readFileSync(`${sourceDir}/index.html`, 'utf8').replace('src="./main.ts"', 'src="./main.js"');
+  writeFileSync(`${pageDir}/index.html`, html);
+  const pageFiles = Object.keys(pageBuild.metafile.outputs).map((file) => file.slice(file.indexOf(`dist/${page.name}/`) + `dist/${page.name}/`.length));
+  const pageProblems = [];
+  if (!html.includes('src="./main.js"')) pageProblems.push(`${page.name} page does not load its script`);
+  if (/(?:src|href)="\//.test(html)) pageProblems.push(`${page.name} references an absolute asset path`);
+  if (/<script(?![^>]*\ssrc=)[^>]*>/i.test(html)) pageProblems.push(`${page.name} has an inline script (blocked by Forge CSP)`);
+  if (/<style[\s>]|\sstyle=/i.test(html)) pageProblems.push(`${page.name} has inline styles (blocked by Forge CSP)`);
+  const scripts = pageFiles.filter((file) => file.endsWith('.js')).map((file) => readFileSync(`${pageDir}/${file}`, 'utf8'));
+  if (scripts.length === 0) pageProblems.push(`${page.name} has no script bundle`);
+  if (scripts.some((code) => /node:crypto|createHmac/.test(code))) pageProblems.push(`${page.name} bundled server-only contracts code`);
+  if (scripts.some((code) => /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|document\.write\(/.test(code))) pageProblems.push(`${page.name} writes markup from strings`);
+  if (pageProblems.length > 0) {
+    console.error(pageProblems.join('\n'));
+    process.exit(1);
+  }
+  const pageKb = scripts.reduce((total, code) => total + code.length, 0) / 1024;
+  console.log(`${app}: dist/${page.name} ${pageKb.toFixed(0)} kB of script, ${pageFiles.length} files`);
+}
+
 // Gate also serves the PR overview panel (Custom UI) from dist/panel.
 if (app === 'gate') {
   const { build: viteBuild } = await import('vite');

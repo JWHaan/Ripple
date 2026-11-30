@@ -4,7 +4,10 @@ import {
   BRAIN_ROUTES,
   analyzeRequestSchema,
   analyzeResponseSchema,
+  attestVerdict,
+  attestationHolds,
   decodeJson,
+  factsOf,
   ok,
   signRequest,
   verdictSchema,
@@ -13,11 +16,14 @@ import {
   type WebTriggerResponseShape,
 } from '@ripple/contracts';
 import { fixtureText } from '@ripple/contracts/fixtures';
-import { buildRiskIssue } from './decisions.ts';
+import { auditHolds } from './audit.ts';
 import { validateNarrative } from './narrative.ts';
 import { resolveOwnership } from './ownership.ts';
+import { collectPages, type Page } from './paging.ts';
+import { handleIssueUpdated } from './override.ts';
 import { handleBrainRequest } from './router.ts';
 import { APP_LEAD, APP_TEAM, AUTHOR, MIA, MO, MOBILE_TEAM, TEST_KEY, brainHarness, demoSite, person, space, type BrainHarness } from './testing/fakes.ts';
+import { DEFAULT_SETTINGS } from './types.ts';
 import { ANALYSIS_STUCK_MS } from './types.ts';
 import { runAnalysisJob } from './worker.ts';
 
@@ -110,7 +116,7 @@ test('ownership: LEAD_TEAM falls back to the project lead and only their first t
   assert.deepEqual(resolved.roster.members.map((m) => m.displayName), ['Ana Lead', 'Avi Dev']);
 });
 
-test('ownership: LEAD_ONLY when the lead has no team or the graph fails; UNRESOLVED without a lead', async () => {
+test('ownership: LEAD_ONLY when the lead has no team; DEGRADED when the graph fails; UNRESOLVED without a lead', async () => {
   const { spaces, graph } = demoSite();
   graph.userTeams.clear();
   const leadOnly = await resolveOwnership(graph, spaces.spaces.get(space('MOB'))!);
@@ -118,7 +124,7 @@ test('ownership: LEAD_ONLY when the lead has no team or the graph fails; UNRESOL
 
   graph.failure = { kind: 'NO_ACTOR', message: 'no pull request author to act as' };
   const noGraph = await resolveOwnership(graph, spaces.spaces.get(space('MPLAT'))!);
-  assert.deepEqual([noGraph.ownership.source, noGraph.roster], ['LEAD_ONLY', { status: 'VERIFIED', members: [MO] }]);
+  assert.deepEqual([noGraph.ownership.source, noGraph.roster], ['LEAD_ONLY', { status: 'DEGRADED', reason: 'GRAPH_ERROR' }]);
 
   const orphan = await resolveOwnership(graph, spaces.spaces.get(space('PLAT'))!);
   assert.deepEqual([orphan.ownership.source, orphan.roster], ['UNRESOLVED', { status: 'DEGRADED', reason: 'GRAPH_ERROR' }]);
@@ -138,7 +144,7 @@ test('worker: every declared downstream space requires sign-off, with its resolv
     [['MPLAT', 'SPACE_TEAM', 'VERIFIED'], ['MOB', 'LEAD_TEAM', 'VERIFIED']],
   );
   assert.equal(pushed, true);
-  assert.deepEqual(h.gate.pushed, [verdict]);
+  assert.deepEqual(h.gate.pushed, [attestVerdict(verdict, TEST_KEY)]);
   const stored = await h.store.getAnalysis(verdict.key);
   assert.ok(stored?.state === 'COMPLETE' && stored.pushedToGate);
 });
@@ -252,8 +258,8 @@ test('sign-off: the PR author is refused even when they are on the roster (anti-
   await analyse(degraded);
   assert.equal((await signoff(degraded, 'MPLAT', AUTHOR)).body.reason, 'AUTHOR_CANNOT_SIGN');
   const stranger = await signoff(degraded, 'MPLAT', person('712020:someone', 'Some One'));
-  assert.equal(stranger.body.outcome, 'RECORDED');
-  assert.ok(degraded.gate.decisions[0]?.type === 'SIGNOFF' && degraded.gate.decisions[0].authorization === 'UNVERIFIED_ROSTER_DEGRADED');
+  assert.equal(stranger.body.reason, 'UNVERIFIABLE_DOWNSTREAM_OWNER', 'no lead and no roster: nobody can sign');
+  assert.equal(degraded.gate.decisions.length, 0);
   assert.equal(h.gate.decisions.length, 0);
 });
 
@@ -284,11 +290,11 @@ test('sign-off: Gate refusing the push is reported, never swallowed', async () =
   assert.deepEqual([down.status, down.body.error.code], [502, 'GATE_PUSH_FAILED']);
 });
 
-test('accept-risk: the author files exactly one Jira ticket per commit and Gate is told', async () => {
+test('accept-risk: the author files exactly one Jira ticket per commit and Gate is not told yet', async () => {
   const h = brainHarness();
   await analyse(h);
   const first = await acceptRisk(h, AUTHOR);
-  assert.deepEqual([first.body.outcome, first.body.ticket.issueKey, first.body.created, first.body.gateState], ['RECORDED', 'RISK-1', true, 'RISK_ACCEPTED']);
+  assert.deepEqual([first.body.outcome, first.body.ticket.issueKey, first.body.created, first.body.gateState], ['RECORDED', 'RISK-1', true, 'SIGNOFF_REQUIRED']);
   const again = await acceptRisk(h, AUTHOR);
   assert.deepEqual([again.body.ticket.issueKey, again.body.created], ['RISK-1', false]);
   assert.equal(h.tickets.created.length, 1);
@@ -299,8 +305,7 @@ test('accept-risk: the author files exactly one Jira ticket per commit and Gate 
   assert.ok(issue.fields.labels.includes('ripple-accepted-risk'));
   const description = JSON.stringify(issue.fields.description);
   for (const expected of ['Hotfix for a production incident', 'pull request author', 'MPLAT', 'MOB', KEY.headSha, 'pull-requests/7']) assert.ok(description.includes(expected), expected);
-  const decision = h.gate.decisions[0];
-  assert.ok(decision?.type === 'RISK_ACCEPTED' && decision.acceptedAs === 'PR_AUTHOR' && decision.ticket.issueKey === 'RISK-1');
+  assert.equal(h.gate.decisions.length, 0, 'a request pushes no decision');
 
   // The local record is lost: the label search still finds the ticket instead of filing a second one.
   h.store.exceptions.clear();
@@ -318,7 +323,7 @@ test('accept-risk: only the author or the service-space lead may accept; justifi
   assert.equal(h.tickets.created.length, 0);
   const lead = await acceptRisk(h, person('712020:plat-lead', 'Pat Lead'));
   assert.equal(lead.body.outcome, 'RECORDED');
-  assert.ok(h.gate.decisions[0]?.type === 'RISK_ACCEPTED' && h.gate.decisions[0].acceptedAs === 'SERVICE_LEAD');
+  assert.equal(h.gate.decisions.length, 0, 'a request pushes no decision');
 });
 
 test('accept-risk: no ticket means no override; nothing to accept when no sign-off is required', async () => {
@@ -335,5 +340,237 @@ test('accept-risk: no ticket means no override; nothing to accept when no sign-o
   const advisory = brainHarness();
   await analyse(advisory, analyzeRequest((r) => ({ ...r, service: { ...r.service, downstream: [] } })));
   assert.equal((await acceptRisk(advisory, AUTHOR)).body.reason, 'WRONG_STATE');
-  void buildRiskIssue;
+});
+
+test('trust: a partial graph answer degrades the roster, and then nobody may sign, the lead included', async () => {
+  const { spaces, graph } = demoSite();
+  graph.members.delete(MOBILE_TEAM.teamAri);
+  const silent = await resolveOwnership(graph, spaces.spaces.get(space('MPLAT'))!);
+  assert.deepEqual([silent.ownership.source, silent.roster], ['SPACE_TEAM', { status: 'DEGRADED', reason: 'EMPTY_RESULT' }]);
+
+  const h = brainHarness();
+  h.graph.failure = { kind: 'FAILED', message: 'HTTP 503' };
+  await analyse(h);
+  assert.equal((await signoff(h, 'MPLAT', MIA)).body.reason, 'UNVERIFIABLE_DOWNSTREAM_OWNER');
+  assert.equal((await signoff(h, 'MPLAT', APP_LEAD)).body.reason, 'UNVERIFIABLE_DOWNSTREAM_OWNER', 'the lead of another space is not enough');
+  assert.equal((await signoff(h, 'MPLAT', MO)).body.reason, 'UNVERIFIABLE_DOWNSTREAM_OWNER', 'the lead of a degraded space is not enough either');
+  assert.equal(h.gate.decisions.length, 0);
+});
+
+test('paging: every page is read, and a failed or stuck page is never taken for the end', async () => {
+  const pages: Record<string, Page<number>> = { start: { items: [1, 2], hasNextPage: true, endCursor: 'b' }, b: { items: [3], hasNextPage: false, endCursor: null } };
+  assert.deepEqual(await collectPages(async (after) => ok(pages[after ?? 'start']!), 10), ok([1, 2, 3]));
+  assert.deepEqual(await collectPages(async (after) => ok(pages[after ?? 'start']!), 2), ok([1, 2]));
+  const broken = await collectPages<number>(async (after) => (after === null ? ok(pages['start']!) : { ok: false, error: { kind: 'FAILED', message: 'HTTP 503' } }), 10);
+  assert.equal(broken.ok, false);
+  for (const endCursor of [null, 'same']) assert.equal((await collectPages(async () => ok({ items: [1], hasNextPage: true, endCursor }), 10)).ok, false);
+});
+
+test('risk ticket: lists only unsigned spaces, is assigned, claims no merge, and survives an unassignable acceptor', async () => {
+  const h = brainHarness();
+  await analyse(h);
+  h.tickets.unassignable = true;
+  const body = { v: 'v1', key: KEY, actor: AUTHOR, justification: 'Hotfix for a production incident; consumers notified.', dueDate: '2026-12-10', outstandingSpaces: ['MOB'] };
+  assert.equal((await call(h, BRAIN_ROUTES.acceptRisk, body)).statusCode, 200);
+  assert.deepEqual(h.tickets.attempts.map((issue) => issue.fields.assignee?.id), [AUTHOR.accountId, undefined]);
+  assert.equal(h.tickets.created.length, 1);
+  const { summary, description } = h.tickets.created[0]!.fields;
+  assert.doesNotMatch(summary, /merged/);
+  const text = JSON.stringify(description);
+  assert.ok(text.includes('had not signed off') && text.includes('MOB — ') && !text.includes('MPLAT — '));
+
+  const olderGate = brainHarness();
+  await analyse(olderGate);
+  await acceptRisk(olderGate, AUTHOR);
+  assert.doesNotMatch(JSON.stringify(olderGate.tickets.created[0]), /had not signed off/);
+  assert.equal(olderGate.tickets.created[0]?.fields.assignee?.id, AUTHOR.accountId);
+});
+
+// --- authors, co-authors, attestations and override ----------------------------
+
+const OFFICER = person('712020:risk-officer', 'Ro Officer');
+const PLAT_LEAD = person('712020:plat-lead', 'Pat Lead');
+
+/** Settings for an override: a risk project, one status that releases the gate, one officer. */
+function withOverrides(h: BrainHarness, officers = [OFFICER.accountId]): void {
+  for (const who of [OFFICER, PLAT_LEAD, AUTHOR, MIA]) h.tickets.names.set(who.accountId, who.displayName);
+  h.store.settingsValue = { ...DEFAULT_SETTINGS, riskProjectKey: 'RISK', overrideStatus: 'Risk Accepted', riskOfficers: officers };
+}
+
+const transition = (issueKey: string, atlassianId: string | null, toString = 'Risk Accepted') => ({
+  issue: { key: issueKey },
+  changelog: { items: [{ field: 'status', toString }] },
+  atlassianId,
+});
+
+test('sign-off: co-authors cannot sign, by account id or by a name that matches a roster member', async () => {
+  const byId = brainHarness();
+  byId.graph.members.set(MOBILE_TEAM.teamAri, [MO, MIA]);
+  await analyse(byId, analyzeRequest((r) => ({ ...r, pullRequest: { ...r.pullRequest, coAuthors: { accountIds: [MIA.accountId], names: [] } } })));
+  assert.equal((await signoff(byId, 'MPLAT', MIA)).body.reason, 'AUTHOR_CANNOT_SIGN');
+
+  const byName = brainHarness();
+  await analyse(byName, analyzeRequest((r) => ({ ...r, pullRequest: { ...r.pullRequest, coAuthors: { accountIds: [], names: ['  MIA   dev '] } } })));
+  assert.equal((await signoff(byName, 'MPLAT', MIA)).body.reason, 'AUTHOR_CANNOT_SIGN', 'trimmed, case-insensitive, collapsed spaces');
+  assert.equal((await signoff(byName, 'MPLAT', MO)).body.outcome, 'RECORDED', 'a different roster member still may');
+  assert.equal(byId.gate.decisions.length + byName.gate.decisions.length, 1);
+});
+
+test('sign-off: every signature carries an attestation that holds only for the exact facts', async () => {
+  const h = brainHarness();
+  await analyse(h);
+  assert.equal((await signoff(h, 'MPLAT', MIA)).body.outcome, 'RECORDED');
+  const decision = h.gate.decisions[0];
+  assert.ok(decision?.type === 'SIGNOFF');
+  const { attestation, ...body } = decision;
+  const facts = factsOf(body);
+  assert.equal(attestationHolds(facts, attestation, [TEST_KEY]), true);
+  assert.equal(attestationHolds({ ...facts, spaceKey: 'MOB' } as typeof facts, attestation, [TEST_KEY]), false, 'space changed');
+  assert.equal(attestationHolds({ ...facts, decidedAt: '2026-11-26T10:00:01.000Z' } as typeof facts, attestation, [TEST_KEY]), false, 'time changed');
+  assert.equal(attestationHolds({ ...facts, key: { ...facts.key, headSha: 'b'.repeat(40) } } as typeof facts, attestation, [TEST_KEY]), false, 'commit changed');
+  assert.equal(attestationHolds(facts, attestation, [{ id: 'test', secret: 'z'.repeat(64) }]), false, 'other secret');
+});
+
+test('override: a request pushes nothing; only a configured officer moving the ticket releases the gate, attested', async () => {
+  const h = brainHarness();
+  withOverrides(h);
+  await analyse(h);
+  assert.equal((await acceptRisk(h, AUTHOR)).body.outcome, 'RECORDED');
+  assert.equal(h.gate.decisions.length, 0, 'the request alone changes nothing at Gate');
+
+  await handleIssueUpdated(h.deps, transition('RISK-1', OFFICER.accountId));
+  const [decision] = h.gate.decisions;
+  assert.ok(decision?.type === 'RISK_ACCEPTED');
+  assert.deepEqual([decision.acceptedAs, decision.acceptedBy.accountId, decision.ticket.issueKey], ['RISK_OFFICER', OFFICER.accountId, 'RISK-1']);
+  const { attestation, ...body } = decision;
+  assert.equal(attestationHolds(factsOf(body), attestation, [TEST_KEY]), true);
+  assert.ok(h.store.audit.some((event) => event.kind === 'OVERRIDE_ACCEPTED' && auditHolds(event, TEST_KEY)));
+});
+
+test('override: non-officers, the author, the requester, co-authors, wrong status and empty settings are refused and audited', async () => {
+  const refusals = async (
+    setup: (h: BrainHarness) => Promise<void>,
+    event: (issueKey: string) => object,
+    reason: string,
+  ) => {
+    const h = brainHarness();
+    withOverrides(h);
+    await setup(h);
+    await handleIssueUpdated(h.deps, event('RISK-1'));
+    assert.equal(h.gate.decisions.length, 0, reason);
+    const entries = h.store.audit.filter((entry) => entry.kind === 'OVERRIDE_REFUSED' && auditHolds(entry, TEST_KEY));
+    assert.deepEqual(entries.map((entry) => entry.detail.reason), [reason]);
+  };
+  const requestBy = (who: typeof AUTHOR) => async (h: BrainHarness) => {
+    h.spaces.add('PLAT', 'Platform Development', PLAT_LEAD);
+    await analyse(h);
+    await acceptRisk(h, who);
+  };
+
+  await refusals(requestBy(AUTHOR), (k) => transition(k, 'someone-else'), 'NOT_OFFICER');
+  await refusals(
+    async (h) => {
+      withOverrides(h, [AUTHOR.accountId]);
+      await requestBy(AUTHOR)(h);
+    },
+    (k) => transition(k, AUTHOR.accountId),
+    'OFFICER_IS_AUTHOR',
+  );
+  await refusals(
+    async (h) => {
+      withOverrides(h, [PLAT_LEAD.accountId]);
+      await requestBy(PLAT_LEAD)(h);
+    },
+    (k) => transition(k, PLAT_LEAD.accountId),
+    'OFFICER_IS_REQUESTER',
+  );
+  await refusals(requestBy(AUTHOR), (k) => transition(k, OFFICER.accountId, 'Done'), 'WRONG_STATUS');
+  await refusals(
+    async (h) => {
+      h.store.settingsValue = { ...h.store.settingsValue, overrideStatus: '' };
+      await requestBy(AUTHOR)(h);
+    },
+    (k) => transition(k, OFFICER.accountId, ''),
+    'SETTINGS_EMPTY',
+  );
+  await refusals(
+    async (h) => {
+      h.store.settingsValue = { ...h.store.settingsValue, riskOfficers: [] };
+      await requestBy(AUTHOR)(h);
+    },
+    (k) => transition(k, OFFICER.accountId),
+    'SETTINGS_EMPTY',
+  );
+});
+
+test('override: a co-author is refused as officer, by id or by the name the roster shows', async () => {
+  const h = brainHarness();
+  withOverrides(h, [MIA.accountId]);
+  await analyse(h, analyzeRequest((r) => ({ ...r, pullRequest: { ...r.pullRequest, coAuthors: { accountIds: [], names: ['mia dev'] } } })));
+  await acceptRisk(h, AUTHOR);
+  await handleIssueUpdated(h.deps, transition('RISK-1', MIA.accountId));
+  assert.equal(h.gate.decisions.length, 0);
+  assert.deepEqual(h.store.audit.filter((entry) => entry.kind === 'OVERRIDE_REFUSED').map((entry) => entry.detail.reason), ['OFFICER_IS_CO_AUTHOR']);
+});
+
+test('override: an event for an issue Ripple did not open, or a plain edit, does nothing', async () => {
+  const h = brainHarness();
+  withOverrides(h);
+  await analyse(h);
+  await acceptRisk(h, AUTHOR);
+  await handleIssueUpdated(h.deps, { issue: { key: 'OTHER-9' }, changelog: { items: [{ field: 'status', toString: 'Risk Accepted' }] }, atlassianId: OFFICER.accountId });
+  await handleIssueUpdated(h.deps, { issue: { key: 'RISK-1' }, changelog: [{ field: 'summary', toString: 'x' }], atlassianId: OFFICER.accountId });
+  assert.equal(h.store.audit.length, 1, 'only the request was audited');
+  assert.equal(h.gate.decisions.length, 0);
+});
+
+test('approvals: a space that needs more than one signer carries the count into its requirement', async () => {
+  const h = brainHarness();
+  const { verdict } = await analyse(h, analyzeRequest((r) => ({ ...r, service: { ...r.service, approvals: { MPLAT: 2, MOB: 1 } } })));
+  assert.ok(verdict.status === 'COMPLETE');
+  assert.deepEqual(verdict.signoffRequirements.map((requirement) => [requirement.spaceKey, requirement.approvals]), [['MPLAT', 2], ['MOB', undefined]]);
+});
+
+test('override: refused when the author is unknown, the officer cannot be named, or a co-author shares their name', async () => {
+  const cases: [string, (h: BrainHarness) => void, (r: AnalyzeRequest) => AnalyzeRequest][] = [
+    ['AUTHOR_UNKNOWN', () => {}, (r) => ({ ...r, pullRequest: { ...r.pullRequest, authorAccountId: null } })],
+    ['OFFICER_UNVERIFIABLE', (h) => h.tickets.names.clear(), (r) => r],
+    ['OFFICER_UNVERIFIABLE', (h) => { h.tickets.failure = { kind: 'FAILED', message: 'HTTP 503' }; }, (r) => r],
+    // Not on any roster: only Jira's history knows this officer's name.
+    ['OFFICER_IS_CO_AUTHOR', () => {}, (r) => ({ ...r, pullRequest: { ...r.pullRequest, coAuthors: { accountIds: [], names: ['ro  OFFICER'] } } })],
+  ];
+  for (const [reason, sabotage, change] of cases) {
+    const h = brainHarness();
+    withOverrides(h);
+    h.spaces.add('PLAT', 'Platform Development', PLAT_LEAD);
+    await analyse(h, analyzeRequest(change));
+    await acceptRisk(h, PLAT_LEAD);
+    sabotage(h);
+    await handleIssueUpdated(h.deps, transition('RISK-1', OFFICER.accountId));
+    assert.equal(h.gate.decisions.length, 0, reason);
+    assert.equal(h.store.audit.at(-1)?.detail.reason, reason);
+  }
+});
+
+test('override: a history item without its own toString does not discard the event, and a custom field named status is not one', async () => {
+  const h = brainHarness();
+  withOverrides(h);
+  await analyse(h);
+  await acceptRisk(h, AUTHOR);
+  const event = (item: object) => ({ issue: { key: 'RISK-1' }, atlassianId: OFFICER.accountId, changelog: { items: [{ field: 'assignee' }, item] } });
+  await handleIssueUpdated(h.deps, event({ field: 'status', fieldId: 'customfield_10001', toString: 'Risk Accepted' }));
+  assert.equal(h.gate.decisions.length, 0);
+  await handleIssueUpdated(h.deps, event({ field: 'status', fieldId: 'status', toString: 'Risk Accepted' }));
+  assert.equal(h.gate.decisions.length, 1);
+});
+
+test('override: a lost ticket index is repaired when the request is repeated', async () => {
+  const h = brainHarness();
+  withOverrides(h);
+  await analyse(h);
+  await acceptRisk(h, AUTHOR);
+  h.store.risks.clear();
+  await acceptRisk(h, AUTHOR);
+  await handleIssueUpdated(h.deps, transition('RISK-1', OFFICER.accountId));
+  assert.equal(h.gate.decisions.length, 1);
 });

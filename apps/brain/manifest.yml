@@ -13,16 +13,44 @@ app:
     path: dist
 
 modules:
-  # Inbound half of the inter-app contract: Gate -> Brain
-  #   POST /v1/analyze, POST /v1/verdict (pull fallback). /v1/accept-risk arrives with the UI phase.
-  # Public URL; every request is authenticated in-handler with HMAC-SHA256
-  # (packages/contracts/src/signing.ts).
+  # Inbound half of the inter-app contract: Gate -> Brain (analysis, verdict pull, sign-off
+  # relay, pairing). Public URL; every request except the unsigned pairing redemption is
+  # authenticated in-handler with HMAC-SHA256 (packages/contracts/src/signing.ts).
   webtrigger:
     - key: brain-api
       function: brain-api-fn
       urlFormat: v2
       response:
         type: dynamic
+
+  # Admin page (Apps > Ripple in Jira administration): pairing code, pairing state, unpair,
+  # override settings. Custom UI (plain TypeScript, src/ui/admin) built into dist/admin.
+  # Every resolver method re-checks that the viewer can administer Jira.
+  jira:adminPage:
+    - key: ripple-admin
+      title: Ripple
+      resource: admin-ui
+      resolver:
+        function: admin-resolver-fn
+
+  # Consent card on a Ripple consent task (src/ui/consent), built into dist/consent. Shows the
+  # impact of one pull request commit and lets the assigned space owner sign it off.
+  jira:issueContext:
+    - key: ripple-consent
+      title: Ripple consent
+      label: Ripple consent
+      resource: consent-ui
+      resolver:
+        function: consent-resolver-fn
+
+  # Risk override approval: a Jira status change on a ticket filed by /v1/accept-risk releases
+  # the gate when a designated risk officer makes it. Everything else is ignored, and refusals
+  # are audited by the handler.
+  trigger:
+    - key: ripple-issue-updated
+      function: issue-updated-fn
+      events:
+        - avi:jira:updated:issue
 
   # /v1/analyze only enqueues; graph expansion + LLM run here, off the request path.
   consumer:
@@ -43,6 +71,18 @@ modules:
       handler: index.runAnalysis
       # Graph expansion plus one LLM call; well above the default for async consumers.
       timeoutSeconds: 300
+    - key: admin-resolver-fn
+      handler: index.adminResolver
+    - key: consent-resolver-fn
+      handler: index.consentResolver
+    - key: issue-updated-fn
+      handler: index.onIssueUpdated
+
+resources:
+  - key: admin-ui
+    path: dist/admin
+  - key: consent-ui
+    path: dist/consent
 
 permissions:
   # Map form (instead of a list) because Teamwork Graph can only be called as a user:
@@ -57,7 +97,8 @@ permissions:
       allowImpersonation: true
     read:graph:user:atlassian:
       allowImpersonation: true
-    # Jira REST: resolve a space key to its id, name and lead. Also the accept-risk flow (UI phase).
+    # Jira REST: resolve a space key to its id, name and lead; consent tasks; override tickets;
+    # the admin permission check.
     read:jira-work: {}
     write:jira-work: {}
     # Analysis records, risk-exception records, manual repo->component mappings (Forge KVS).

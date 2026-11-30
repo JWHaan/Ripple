@@ -1,0 +1,21 @@
+@import '../theme.css';
+
+/* Admin-only additions: the pairing code block and the danger zone. */
+.issued {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-raised);
+}
+
+.settings {
+  display: grid;
+  gap: 14px;
+}
+
+.settings .actions {
+  display: flex;
+  justify-content: flex-end;
+}

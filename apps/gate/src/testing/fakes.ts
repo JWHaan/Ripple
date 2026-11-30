@@ -4,15 +4,15 @@ import {
   err,
   ok,
   parseCommitSha,
+  parseIsoTimestamp,
   parseRepoUuid,
   parseWorkspaceUuid,
   prKeyString,
   type AcceptRiskRequest,
   type AcceptRiskResponse,
   type SignoffRequest,
-  type AccountId,
-  type AnalysisKey,
   type SignoffResponse,
+  type AnalysisKey,
   type AnalyzeRequest,
   type AnalyzeResponse,
   type CallError,
@@ -20,9 +20,12 @@ import {
   type PrRef,
   type Result,
   type SigningKey,
+  type SpaceKey,
 } from '@ripple/contracts';
-import type { BitbucketError, BitbucketPort, BrainClient, GateDeps, GateStore } from '../ports.ts';
-import type { AuditEvent, GateRecord, PrPointer, PullRequestSnapshot } from '../types.ts';
+import type { BitbucketError, BitbucketPort, BrainClient, Contributors, GateDeps, GateStore, PairingStore } from '../ports.ts';
+import { signoffSlotLimit, type StoredSignoff } from '../signoffs.ts';
+import { approvalsOf, hasVerdict, withSignoffs } from '../state.ts';
+import type { AuditEvent, GateRecord, PairingRecord, PrPointer, PullRequestSnapshot, SignoffRecord } from '../types.ts';
 
 function must<T>(value: T | null): T {
   if (value === null) throw new Error('invalid test fixture value');
@@ -37,11 +40,29 @@ export const TEST_PR: PrRef = {
 export const SHA_A: CommitSha = must(parseCommitSha('a'.repeat(40)));
 export const SHA_B: CommitSha = must(parseCommitSha('b'.repeat(40)));
 export const TEST_KEY: SigningKey = { id: 'test', secret: 'k'.repeat(64) };
+/** A second, different key: what a re-keyed or foreign pairing would hold. */
+export const OTHER_KEY: SigningKey = { id: 'other', secret: 'o'.repeat(64) };
+
+/** The pairing every test harness starts with: ACTIVE, in the test workspace, under TEST_KEY. */
+export const ACTIVE_PAIRING: PairingRecord = {
+  status: 'ACTIVE',
+  key: TEST_KEY,
+  workspaceUuid: TEST_PR.workspaceUuid,
+  brainUrl: 'https://brain-install.webtrigger.atlassian.app/public/brain-id',
+  pairedAt: must(parseIsoTimestamp('2026-11-26T09:00:00.000Z')),
+};
+
+const slotKey = (key: AnalysisKey, spaceKey: SpaceKey): string => `${analysisKeyString(key)}:${spaceKey}`;
 
 export class MemoryGateStore implements GateStore {
   readonly pointers = new Map<string, PrPointer>();
   readonly records = new Map<string, GateRecord>();
   readonly audit: AuditEvent[] = [];
+  /** Sign-off slots by space, keyed by slot number. Exposed so tests can tamper with them directly. */
+  readonly signoffs = new Map<string, Map<number, SignoffRecord>>();
+  readonly destinations = new Map<string, string>();
+  readonly claims = new Set<string>();
+
   async getPointer(pr: PrRef): Promise<PrPointer | null> {
     return this.pointers.get(prKeyString(pr)) ?? null;
   }
@@ -49,12 +70,40 @@ export class MemoryGateStore implements GateStore {
     this.pointers.set(prKeyString(pointer.pr), pointer);
   }
   async getRecord(key: AnalysisKey): Promise<GateRecord | null> {
-    return this.records.get(analysisKeyString(key)) ?? null;
+    const record = this.records.get(analysisKeyString(key));
+    if (record === undefined || !hasVerdict(record)) return record ?? null;
+    const stored = record.verdict.signoffRequirements.flatMap((requirement) =>
+      this.slotsOf(key, requirement.spaceKey, signoffSlotLimit(approvalsOf(requirement))),
+    );
+    return withSignoffs(record, stored.map((entry) => entry.signoff));
   }
   async putRecord(record: GateRecord): Promise<void> {
     this.records.set(analysisKeyString(record.key), record);
   }
-  readonly claims = new Set<string>();
+  private slotsOf(key: AnalysisKey, spaceKey: SpaceKey, limit: number): StoredSignoff[] {
+    const stored = this.signoffs.get(slotKey(key, spaceKey)) ?? new Map<number, SignoffRecord>();
+    const found: StoredSignoff[] = [];
+    for (let slot = 1; slot <= limit; slot += 1) {
+      const signoff = stored.get(slot);
+      if (signoff !== undefined) found.push({ slot, signoff });
+    }
+    return found;
+  }
+  async readSignoffs(key: AnalysisKey, spaceKey: SpaceKey, limit: number): Promise<readonly StoredSignoff[]> {
+    return this.slotsOf(key, spaceKey, limit);
+  }
+  async writeSignoffSlot(key: AnalysisKey, spaceKey: SpaceKey, slot: number, signoff: SignoffRecord): Promise<boolean> {
+    const stored = this.signoffs.get(slotKey(key, spaceKey)) ?? new Map<number, SignoffRecord>();
+    this.signoffs.set(slotKey(key, spaceKey), stored);
+    if (stored.has(slot)) return false;
+    stored.set(slot, signoff);
+    return true;
+  }
+  async bindDestination(key: AnalysisKey, branch: string): Promise<string> {
+    const bound = this.destinations.get(analysisKeyString(key)) ?? branch;
+    this.destinations.set(analysisKeyString(key), bound);
+    return bound;
+  }
   async claimDispatch(key: AnalysisKey, attempt: number): Promise<boolean> {
     const claimKey = `${analysisKeyString(key)}:${attempt}`;
     if (this.claims.has(claimKey)) return false;
@@ -66,14 +115,38 @@ export class MemoryGateStore implements GateStore {
   }
 }
 
+export class MemoryPairingStore implements PairingStore {
+  record: PairingRecord | null;
+  constructor(record: PairingRecord | null = ACTIVE_PAIRING) {
+    this.record = record;
+  }
+  async read(): Promise<PairingRecord | null> {
+    return this.record;
+  }
+  async writePending(record: PairingRecord): Promise<void> {
+    if (this.record?.status !== 'ACTIVE') this.record = record;
+  }
+  async activate(record: PairingRecord): Promise<boolean> {
+    if (this.record?.status === 'ACTIVE') return false;
+    this.record = record;
+    return true;
+  }
+  async clear(): Promise<void> {
+    this.record = null;
+  }
+}
+
 export class FakeBitbucket implements BitbucketPort {
   headSha: CommitSha = SHA_A;
   state: PullRequestSnapshot['state'] = 'OPEN';
+  destinationBranch = 'main';
   diff = '';
   readonly files = new Map<string, string>();
   failure: BitbucketError | null = null;
-  authorAccountId: AccountId | null = null;
-  calls = { pullRequest: 0, diff: 0, file: 0 };
+  authorAccountId: PullRequestSnapshot['descriptor']['authorAccountId'] = null;
+  /** What the contributors lookup answers. Set to an error to simulate a failed or incomplete read. */
+  contributors: Result<Contributors, BitbucketError> = ok({ accountIds: [], names: [] });
+  calls = { pullRequest: 0, diff: 0, file: 0, contributors: 0 };
 
   snapshot(pr: PrRef): PullRequestSnapshot {
     return {
@@ -87,7 +160,7 @@ export class FakeBitbucket implements BitbucketPort {
         url: 'https://bitbucket.org/acme/auth-service/pull-requests/7',
         authorAccountId: this.authorAccountId,
         sourceBranch: 'feature/token',
-        destinationBranch: 'main',
+        destinationBranch: this.destinationBranch,
       },
       authorDisplayName: this.authorAccountId === null ? null : 'Pat Author',
     };
@@ -105,6 +178,10 @@ export class FakeBitbucket implements BitbucketPort {
     if (this.failure !== null) return err(this.failure);
     // `path` alone = present at every commit; `commit:path` = present at that commit only.
     return ok(this.files.get(`${commit}:${path}`) ?? this.files.get(path) ?? null);
+  }
+  async getContributors(): Promise<Result<Contributors, BitbucketError>> {
+    this.calls.contributors += 1;
+    return this.contributors;
   }
 }
 
@@ -127,23 +204,31 @@ export class FakeBrain implements BrainClient {
 export interface GateHarness {
   readonly deps: GateDeps;
   readonly store: MemoryGateStore;
+  readonly pairings: MemoryPairingStore;
   readonly bitbucket: FakeBitbucket;
   readonly brain: FakeBrain;
   readonly clock: { now: Date };
 }
 
-export function gateHarness(brain: BrainClient & Partial<FakeBrain> = new FakeBrain()): GateHarness {
+export function gateHarness(brain: BrainClient & Partial<FakeBrain> = new FakeBrain(), pairing: PairingRecord | null = ACTIVE_PAIRING): GateHarness {
   const store = new MemoryGateStore();
+  const pairings = new MemoryPairingStore(pairing);
   const bitbucket = new FakeBitbucket();
   const clock = { now: new Date('2026-11-26T10:00:00.000Z') };
   let id = 0;
-  return {
-    deps: { store, bitbucket, brain, verifyKeys: [TEST_KEY], now: () => clock.now, newId: () => `audit-${(id += 1)}` },
+  const deps: GateDeps = {
     store,
+    pairings,
     bitbucket,
-    brain: brain as FakeBrain,
-    clock,
+    brain,
+    verifyKeys: pairing === null ? [] : [pairing.key],
+    signingKey: pairing?.key ?? TEST_KEY,
+    workspaceUuid: pairing?.workspaceUuid ?? TEST_PR.workspaceUuid,
+    pairingStatus: pairing?.status ?? 'ACTIVE',
+    now: () => clock.now,
+    newId: () => `audit-${(id += 1)}`,
   };
+  return { deps, store, pairings, bitbucket, brain: brain as FakeBrain, clock };
 }
 
 export const TOKEN_DIFF = [
