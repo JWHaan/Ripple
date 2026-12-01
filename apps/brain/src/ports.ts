@@ -8,7 +8,14 @@ import type {
   CallError,
   Decision,
   DecisionPushResponse,
+  InspectRequest,
+  IsoTimestamp,
+  InspectResponse,
   JiraIssueKey,
+  OwnerRequest,
+  OwnerResponse,
+  SimulateRequest,
+  SimulateResponse,
   PairProofRequest,
   PairProofResponse,
   RiskTicket,
@@ -23,13 +30,20 @@ import type {
   Verdict,
   VerdictPushResponse,
   WorkspaceUuid,
+  CommitSha,
+  PrRef,
 } from '@ripple/contracts';
 import type { AdminSettings } from './ui-contract.ts';
 import type {
   AnalysisRecord,
   BrainAuditEvent,
   ConsentRecord,
+  PetitionRecord,
+  RosterEstimate,
+  AgentTokenRecord,
+  AdfDocument,
   ConsentTaskRecord,
+  FinishedAnalysis,
   JiraCreateIssueRequest,
   PairingOffer,
   PairingPhase,
@@ -40,6 +54,11 @@ import type {
 export interface BrainStore {
   getAnalysis(key: AnalysisKey): Promise<AnalysisRecord | null>;
   putAnalysis(record: AnalysisRecord): Promise<void>;
+  /**
+   * Stores the analysis of a commit for good. Written once: from then on `getAnalysis` answers it,
+   * whatever `putAnalysis` is given later. Returns the one that is stored, which may be another call's.
+   */
+  finishAnalysis(record: FinishedAnalysis): Promise<FinishedAnalysis>;
   /** One accepted-risk request per commit. */
   getException(key: AnalysisKey): Promise<RiskExceptionRecord | null>;
   putException(record: RiskExceptionRecord): Promise<void>;
@@ -47,7 +66,8 @@ export interface BrainStore {
   getRisk(issueKey: JiraIssueKey): Promise<RiskExceptionRecord | null>;
   putRisk(issueKey: JiraIssueKey, record: RiskExceptionRecord): Promise<void>;
   getConsentTask(prKey: string, spaceKey: SpaceKey): Promise<ConsentTaskRecord | null>;
-  putConsentTask(record: ConsentTaskRecord): Promise<void>;
+  /** Written once, so a pull request has one card in a space. Returns the one that is stored. */
+  claimConsentTask(record: ConsentTaskRecord): Promise<ConsentTaskRecord>;
   getConsent(issueKey: JiraIssueKey): Promise<ConsentRecord | null>;
   putConsent(record: ConsentRecord): Promise<void>;
   getSettings(): Promise<AdminSettings>;
@@ -60,7 +80,50 @@ export interface BrainStore {
   deleteOffer(): Promise<void>;
   /** Writes a marker only if nothing is stored under `name`. `false` = it was already claimed. */
   claimOnce(name: string): Promise<boolean>;
-  appendAudit(event: BrainAuditEvent): Promise<void>;
+  /** When `name` was claimed; null if it never was. Strongly consistent. */
+  claimedAt(name: string): Promise<IsoTimestamp | null>;
+  /** Written once per time and id; without an id, always. */
+  appendAudit(event: BrainAuditEvent, id?: string): Promise<void>;
+  /** Every attempt to petition this space for this commit, oldest first. */
+  getPetitions(key: AnalysisKey, spaceKey: SpaceKey): Promise<readonly PetitionRecord[]>;
+  /** Creates the record of an attempt. `false` = another call has created it. */
+  openPetition(record: PetitionRecord): Promise<boolean>;
+  /** For the call that opened the attempt, and no other. */
+  putPetition(record: PetitionRecord): Promise<void>;
+  /** Permanent and idempotent. `false` = the pull request has petitioned this space for as many commits as it may. */
+  rememberPetitioned(key: AnalysisKey, spaceKey: SpaceKey): Promise<boolean>;
+  /** The commits of this pull request that this space was petitioned for, oldest first. */
+  petitionedCommits(pr: PrRef, spaceKey: SpaceKey): Promise<readonly CommitSha[]>;
+  /** Everyone an agent has petitioned for on this commit, in any pull request. None of them may consent to it. */
+  sponsorsOf(key: AnalysisKey): Promise<readonly AccountId[]>;
+  /** Permanent, at exactly this place in the list, counted from 1. `false` = somebody else took it meanwhile. */
+  addSponsor(key: AnalysisKey, accountId: AccountId, slot: number): Promise<boolean>;
+  getRosterEstimate(spaceKey: SpaceKey): Promise<RosterEstimate | null>;
+  putRosterEstimate(estimate: RosterEstimate): Promise<void>;
+}
+
+/** Agent credentials. Separate from BrainStore so the protocol layer can reach nothing else. */
+export interface AgentTokenStore {
+  getToken(id: string): Promise<AgentTokenRecord | null>;
+  putToken(record: AgentTokenRecord): Promise<void>;
+  /** Ids of every token ever issued and still listed, newest first. */
+  listTokenIds(): Promise<readonly string[]>;
+  putTokenIds(ids: readonly string[]): Promise<void>;
+  /** Writes a marker only if nothing is stored under `name`; `false` = already claimed. May expire after a day. */
+  claimOnce(name: string): Promise<boolean>;
+}
+
+/** Comments on consent cards. Jira tells nobody for certain: a mention is a request to notify. */
+export interface IssueComments {
+  post(issueKey: JiraIssueKey, body: AdfDocument): Promise<Result<{ readonly commentId: string }, TicketError>>;
+  /**
+   * The comment of one attempt to petition whose outcome was lost, if Jira took it after all; null if
+   * there is none. Only a comment by an app, whose own structure (not the agent's text) names the
+   * attempt, and which is not marked void.
+   */
+  find(issueKey: JiraIssueKey, petitionId: string, attempt: number): Promise<Result<string | null, TicketError>>;
+  /** Replaces a comment this app posted, without notifying anyone. */
+  replace(issueKey: JiraIssueKey, commentId: string, body: AdfDocument): Promise<Result<void, TicketError>>;
 }
 
 export interface JobQueue {
@@ -118,8 +181,8 @@ export interface NarrativeModel {
 }
 
 export interface TicketError {
-  /** INVALID: Jira refused the fields (HTTP 400), so nothing was created. */
-  readonly kind: 'NOT_CONFIGURED' | 'FORBIDDEN' | 'INVALID' | 'FAILED';
+  /** INVALID: Jira refused the fields (HTTP 400), so nothing was created. GONE: what was named is not there (404). */
+  readonly kind: 'NOT_CONFIGURED' | 'FORBIDDEN' | 'INVALID' | 'GONE' | 'FAILED';
   readonly message: string;
 }
 
@@ -146,6 +209,9 @@ export interface GateClient {
   pushDecision(decision: Decision): Promise<Result<DecisionPushResponse, CallError>>;
   status(request: StatusRequest): Promise<Result<StatusResponse, CallError>>;
   /** Pairing proof: Gate answers with a MAC over the nonce under the pairing key. */
+  inspect(request: InspectRequest): Promise<Result<InspectResponse, CallError>>;
+  owner(request: OwnerRequest): Promise<Result<OwnerResponse, CallError>>;
+  simulate(request: SimulateRequest): Promise<Result<SimulateResponse, CallError>>;
   ping(request: PairProofRequest): Promise<Result<PairProofResponse, CallError>>;
   unpair(request: PairProofRequest): Promise<Result<PairProofResponse, CallError>>;
 }
@@ -159,6 +225,7 @@ export interface BrainDeps {
   readonly gate: GateClient;
   readonly tickets: RiskTickets;
   readonly consentTasks: ConsentTasks;
+  readonly comments: IssueComments;
   /** Where this installation is in pairing. Only ACTIVE serves the decision routes. */
   readonly pairing: PairingPhase;
   /** Accepted keys for inbound requests: empty unless paired (PENDING: only the pending key). */

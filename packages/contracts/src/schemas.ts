@@ -18,7 +18,8 @@ import {
   parseWorkspaceUuid,
 } from './ids.ts';
 import { err, ok, type Result } from './result.ts';
-import type { PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
+import { MAX_SIMULATED_DIFF_CHARS } from './mcp.ts';
+import type { InspectRequest, InspectResponse, OwnerRequest, OwnerResponse, SimulateRequest, SimulateResponse, CompleteVerdict, PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
 import {
   CONTRACT_VERSION,
   MAX_APPROVALS,
@@ -110,6 +111,7 @@ const serviceDeclaration: z.ZodType<ServiceDeclaration> = z.object({
   spaceKey,
   downstream: z.array(spaceKey).max(MAX_DOWNSTREAM_SPACES),
   approvals: z.record(z.string(), approvals).optional(),
+  touched: z.record(z.string(), z.array(text(1000)).max(50)).optional(),
   configPath: text(200),
   configSource: z.enum(['DESTINATION_BRANCH', 'PR_HEAD']),
 });
@@ -208,6 +210,7 @@ const rejection = z.enum([
   'AUTHOR_CANNOT_SIGN',
   'AUTHOR_UNKNOWN',
   'NOT_ON_ROSTER',
+  'PETITIONER_CANNOT_SIGN',
   'SPACE_NOT_REQUIRED',
   'UNVERIFIABLE_DOWNSTREAM_OWNER',
   'NOT_AUTHORIZED',
@@ -289,9 +292,51 @@ export const statusRequestSchema: z.ZodType<StatusRequest> = z.object(keyed);
 export const statusResponseSchema: z.ZodType<StatusResponse> = z.object({
   ...keyed,
   current: z.boolean(),
+  head: commitSha.optional(),
   state: text(50),
   signed: z.array(z.object({ spaceKey, signer: rosterMember })).max(MAX_DOWNSTREAM_SPACES * MAX_APPROVALS),
 });
+
+const slugText = z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/);
+export const inspectRequestSchema: z.ZodType<InspectRequest> = z.object({ v: version, workspace: slugText, repoSlug: slugText, prId: z.number().int().positive() });
+const repositoryOwner = { fullName: text(500), serviceSpace: spaceKey.nullable() };
+const unavailable = z.object({ v: version, outcome: z.literal('UNAVAILABLE'), message: text(1000) });
+export const ownerRequestSchema: z.ZodType<OwnerRequest> = z.object({ v: version, workspace: slugText, repoSlug: slugText });
+export const ownerResponseSchema: z.ZodType<OwnerResponse> = z.discriminatedUnion('outcome', [
+  z.object({ v: version, outcome: z.enum(['NOT_FOUND', 'UNAVAILABLE']) }),
+  z.object({ v: version, outcome: z.literal('FOUND'), ...repositoryOwner }),
+]);
+const completeVerdictSchema: z.ZodType<CompleteVerdict> = verdictSchema.refine((verdict): verdict is CompleteVerdict => verdict.status === 'COMPLETE') as z.ZodType<CompleteVerdict>;
+export const inspectResponseSchema: z.ZodType<InspectResponse> = z.discriminatedUnion('outcome', [
+  z.object({ v: version, outcome: z.literal('NOT_FOUND') }),
+  z.object({ v: version, outcome: z.literal('NOT_OPEN'), ...repositoryOwner }),
+  unavailable,
+  z.object({
+    ...keyed,
+    outcome: z.literal('FOUND'),
+    ...repositoryOwner,
+    mainSpaces: z.array(spaceKey).max(MAX_DOWNSTREAM_SPACES),
+    state: text(50),
+    check: z.object({ status: z.enum(['PASSED', 'FAILED', 'INELIGIBLE']), message: text(4000) }),
+    intact: z.boolean(),
+    verdict: completeVerdictSchema.nullable(),
+    signed: z.array(z.object({ spaceKey, signer: rosterMember })).max(MAX_DOWNSTREAM_SPACES * MAX_APPROVALS),
+  }),
+]);
+
+export const simulateRequestSchema: z.ZodType<SimulateRequest> = z.object({ v: version, workspace: slugText, repoSlug: slugText, diff: z.string().min(1).max(MAX_SIMULATED_DIFF_CHARS) });
+export const simulateResponseSchema: z.ZodType<SimulateResponse> = z.discriminatedUnion('outcome', [
+  z.object({ v: version, outcome: z.enum(['NOT_FOUND', 'NOT_A_DIFF']) }),
+  unavailable,
+  z.object({
+    v: version,
+    outcome: z.literal('SIMULATED'),
+    ...repositoryOwner,
+    declaration: z.enum(['VALID', 'INVALID', 'ABSENT', 'PROPOSED', 'REMOVED']),
+    rules: z.array(text(100)).max(100),
+    affected: z.array(z.object({ spaceKey, approvals })).max(MAX_DOWNSTREAM_SPACES),
+  }),
+]);
 
 export const apiErrorResponseSchema: z.ZodType<ApiErrorResponse> = z.object({
   v: version,

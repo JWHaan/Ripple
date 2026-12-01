@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { GATE_ROUTES, attest, attestVerdict, decodeJson, factsOf, signRequest, verdictSchema, type Decision, type SpaceKey } from '@ripple/contracts';
 import { fixtureText } from '@ripple/contracts/fixtures';
 import { evaluateMergeCheck } from './merge-check.ts';
-import { classifyDiff } from './noise-gate.ts';
+import { classifyDiff, parseUnifiedDiff } from './noise-gate.ts';
 import { getPanelView } from './panel.ts';
 import { handleGateRequest } from './router.ts';
 import { DESTINATION_COMMIT, RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness, type GateHarness } from './testing/fakes.ts';
@@ -56,6 +56,28 @@ test('bypass: editing ripple.yml needs sign-off from the owners it currently nam
   h.bitbucket.files.set(`${SHA_A}:ripple.yml`, RIPPLE_YML.replace('[MPLAT, MOB]', '[]'));
   assert.equal((await check(h)).status, 'FAILED');
   assert.deepEqual(h.brain.requests[0]?.service.downstream, ['MPLAT', 'MOB']);
+});
+
+test('bypass: a directory cannot take the place of the declaration', () => {
+  // `ripple.yml/…` beside a declaration in ripple.yaml: it would be looked up first.
+  for (const path of ['ripple.yml/note.txt', 'ripple.yaml/note.txt', 'ripple.yml/docs/README.md', 'ripple.yml/a.lock']) assert.deepEqual(rules(diffOf(path, [], ['x'])), ['D0.ripple-config'], path);
+  for (const path of ['ripple.yml.md', 'a/ripple.yml/note.txt', 'ripple.ymls/note.txt']) assert.deepEqual(rules(diffOf(path, [], ['x'])), [], path);
+});
+
+test('bypass: a path with " b/" in it is the same path on both sides, also without --- and +++', () => {
+  const binary = (path: string) => [`diff --git a/${path} b/${path}`, 'index 1111111..2222222 100644', `Binary files a/${path} and b/${path} differ`, ''].join('\n');
+  assert.deepEqual(parseUnifiedDiff(binary('"').replaceAll('a/"', '"a/caf\\303\\251 b/x"').replaceAll('b/"', '"b/caf\\303\\251 b/x"')).map((file) => [file.path, file.previousPath]), [['café b/x', undefined]]);
+  for (const path of ['api/v2 b/wire.bin', 'x b/x', 'a b/a b/a', ' b/ b/', 'plain.bin', 'with space.bin']) {
+    const [file, ...more] = parseUnifiedDiff(binary(path));
+    assert.deepEqual([file?.path, file?.previousPath, file?.opaque, more.length], [path, undefined, true, 0], path);
+  }
+  // A rename names both itself, whatever the header looks like.
+  const moved = parseUnifiedDiff(['diff --git a/p b/q b/p b/q', 'similarity index 100%', 'rename from p', 'rename to q b/p b/q', ''].join('\n'));
+  assert.deepEqual(moved.map((file) => [file.path, file.previousPath]), [['q b/p b/q', 'p']]);
+  // Cut off before those lines, the header is all there is.
+  assert.deepEqual(parseUnifiedDiff('diff --git a/src/auth/token.ts b/docs/t.md').map((file) => [file.path, file.previousPath]), [['docs/t.md', 'src/auth/token.ts']]);
+  const other = parseUnifiedDiff(['diff --git a/old.bin b/new.bin', 'similarity index 100%', 'rename from old.bin', 'rename to new.bin', ''].join('\n'));
+  assert.deepEqual(other.map((file) => [file.path, file.previousPath]), [['new.bin', 'old.bin']]);
 });
 
 test('bypass: a broken ripple.yml can be repaired, but only by a PR that does nothing else sensitive', async () => {

@@ -19,6 +19,8 @@ import { runAnalysisJob } from './worker.ts';
 
 export { adminResolver } from './forge/admin-resolver.ts';
 export { consentResolver } from './forge/consent-resolver.ts';
+export { getBlockingPoliciesAction, petitionConsentAction, simulateImpactAction } from './forge/mcp-actions.ts';
+export { mcpApi } from './forge/mcp-api.ts';
 
 export async function brainApi(request: WebTriggerRequestShape, context: unknown): Promise<WebTriggerResponseShape> {
   const deps = await loadBrainDeps(context, null);

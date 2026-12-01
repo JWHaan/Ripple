@@ -29,8 +29,14 @@ import type {
 } from '@ripple/contracts';
 import { analysisKeyString, prKeyString } from '@ripple/contracts';
 
-/** Analysis attempts per head SHA before Gate stops re-dispatching and stays failed. */
+/** Analysis attempts per head SHA that follow each other quickly. After them, see SLOW_RETRY_MS. */
 export const MAX_ANALYSIS_ATTEMPTS = 3;
+/**
+ * How long Gate then waits between attempts. It never gives up on what may work: an outage that outlasts
+ * the quick attempts must not block a commit for good. Longer than Brain takes to give up on a job it
+ * has queued (ANALYSIS_STUCK_MS), so that asking again makes a difference.
+ */
+export const SLOW_RETRY_MS = 15 * 60 * 1000;
 /** A pending analysis older than this is assumed lost and re-dispatched on the next evaluation. */
 export const PENDING_STALE_MS = 3 * 60 * 1000;
 /** Lifetime of a dispatch claim; matches PENDING_STALE_MS so a lost claimant is retried on the same schedule. */
@@ -324,7 +330,7 @@ export const GATE_STORAGE = {
   /** -> DestinationBinding. Write-once per head. */
   destination: (key: AnalysisKey): string => `dest:${analysisKeyString(key)}`,
   /** -> DispatchClaim. Written once with FAIL_IF_EXISTS; expires after DISPATCH_CLAIM_TTL_SECONDS. */
-  claim: (key: AnalysisKey, attempt: number): string => `claim:${analysisKeyString(key)}:${attempt}`,
+  claim: (key: AnalysisKey, attempt: number, period: number): string => `claim:${analysisKeyString(key)}:${attempt}:${period}`,
   /** -> AuditEvent. Sorts chronologically under `auditPrefix`. */
   audit: (event: Pick<AuditEvent, 'pr' | 'at' | 'id'>): string =>
     `audit:${prKeyString(event.pr)}:${event.at.replace(/[^0-9]/g, '')}:${event.id}`,

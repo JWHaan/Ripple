@@ -6,6 +6,7 @@
  *   - The pull request author and every co-author (by account id, or by name) can never sign off,
  *     on any space, whatever roster they are on. If the author is unknown the rule cannot be
  *     enforced, so sign-off is refused.
+ *   - Whoever an AI agent petitioned for on this commit can never sign off on it either.
  *   - A sign-off must come from the VERIFIED roster of a space that requires one. A DEGRADED roster
  *     means ownership is unverified, so nobody signs, the project lead included.
  *   - An override is REQUESTED here (author, or the changed service's space lead) and files a Jira
@@ -24,14 +25,11 @@ import {
   type AcceptRiskRequest,
   type AcceptRiskResponse,
   type AnalysisKey,
-  type CompleteVerdict,
   type Decision,
   type DecisionRejection,
   type GateDecisionState,
   type IsoDate,
-  type PullRequestDescriptor,
   type RiskTicket,
-  type RosterMember,
   type SignoffResponse,
   type SpaceKey,
   type WebTriggerResponseShape,
@@ -41,50 +39,11 @@ import {
 } from '@ripple/contracts';
 import { adfBullets, adfDocument, adfHeading, adfLink, adfParagraph, adfText } from './adf.ts';
 import { audit } from './audit.ts';
+import { signoffEligibility, subject, type Subject } from './eligibility.ts';
+import { petitionedMeanwhile, sponsors } from './mcp/petition.ts';
 import { workspaceMatches } from './pairing.ts';
 import type { BrainDeps, TicketError } from './ports.ts';
-import { riskTicketLabel, type JiraCreateIssueRequest, type RiskExceptionRecord } from './types.ts';
-
-export interface Subject {
-  readonly verdict: CompleteVerdict;
-  readonly pullRequest: PullRequestDescriptor;
-}
-
-export async function subject(deps: BrainDeps, key: AnalysisKey): Promise<Subject | null> {
-  const record = await deps.store.getAnalysis(key);
-  if (record === null || record.state !== 'COMPLETE' || record.verdict.status !== 'COMPLETE') return null;
-  return { verdict: record.verdict, pullRequest: record.pullRequest };
-}
-
-/** Names compare loosely: trimmed, case-insensitive, internal spaces collapsed. */
-export const normalisedName = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase();
-
-/** Pure: is `accountId` excluded from signing, as author or co-author, by id or by name? */
-export function isAuthorOrCoAuthor(pullRequest: PullRequestDescriptor, accountId: AccountId, displayName: string | null): boolean {
-  if (accountId === pullRequest.authorAccountId) return true;
-  if (pullRequest.coAuthors?.accountIds.includes(accountId)) return true;
-  if (displayName === null) return false;
-  const names = new Set((pullRequest.coAuthors?.names ?? []).map(normalisedName));
-  return names.has(normalisedName(displayName));
-}
-
-type Eligibility<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: DecisionRejection };
-
-/** Pure: may `accountId` sign off for `spaceKey`? */
-export function signoffEligibility({ verdict, pullRequest }: Subject, spaceKey: SpaceKey, accountId: AccountId): Eligibility<{ readonly signer: RosterMember }> {
-  if (pullRequest.authorAccountId === null) return { ok: false, reason: 'AUTHOR_UNKNOWN' };
-  const requirement = verdict.signoffRequirements.find((entry) => entry.spaceKey === spaceKey);
-  if (requirement === undefined) return { ok: false, reason: 'SPACE_NOT_REQUIRED' };
-  if (accountId === pullRequest.authorAccountId || pullRequest.coAuthors?.accountIds.includes(accountId)) {
-    return { ok: false, reason: 'AUTHOR_CANNOT_SIGN' };
-  }
-  if (requirement.roster.status === 'DEGRADED') return { ok: false, reason: 'UNVERIFIABLE_DOWNSTREAM_OWNER' };
-  // Record the name Brain resolved, not whatever the caller supplied.
-  const member = requirement.roster.members.find((entry) => entry.accountId === accountId);
-  if (member === undefined) return { ok: false, reason: 'NOT_ON_ROSTER' };
-  if (isAuthorOrCoAuthor(pullRequest, accountId, member.displayName)) return { ok: false, reason: 'AUTHOR_CANNOT_SIGN' };
-  return { ok: true, value: { signer: member } };
-}
+import { BRAIN_STORAGE, riskTicketLabel, type JiraCreateIssueRequest, type RiskExceptionRecord } from './types.ts';
 
 /** Matches Gate's `PR <id> @ <sha>` prefix so the two apps' log lines read as one trace. */
 const logLabel = (key: AnalysisKey): string => `PR ${key.prId} @ ${key.headSha}`;
@@ -102,12 +61,16 @@ export async function recordSignoff(deps: BrainDeps, key: AnalysisKey, spaceKey:
     console.log(`${what} for ${logLabel(key)} refused: ANALYSIS_NOT_COMPLETE`);
     return { kind: 'REJECTED', reason: 'ANALYSIS_NOT_COMPLETE' };
   }
-  const eligible = signoffEligibility(target, spaceKey, accountId);
+  const eligible = signoffEligibility(target, spaceKey, accountId, await sponsors(deps.store, key));
   if (!eligible.ok) {
     console.log(`${what} for ${logLabel(key)} refused: ${eligible.reason}`);
     return { kind: 'REJECTED', reason: eligible.reason };
   }
   if (deps.signingKey === null) return { kind: 'FAILED', message: 'Ripple is not paired with a Bitbucket workspace' };
+  if (await petitionedMeanwhile(deps, key, accountId)) {
+    console.log(`${what} for ${logLabel(key)} refused: PETITIONER_CANNOT_SIGN`);
+    return { kind: 'REJECTED', reason: 'PETITIONER_CANNOT_SIGN' };
+  }
 
   const body = {
     type: 'SIGNOFF' as const,
@@ -284,6 +247,8 @@ export async function handleAcceptRisk(deps: BrainDeps, body: string): Promise<W
   const target = await subject(deps, request.key);
   if (target === null) return refuse('ANALYSIS_NOT_COMPLETE');
   if (target.verdict.signoffRequirements.length === 0) return refuse('WRONG_STATE');
+  // No officer could act on it: nothing would show that they are not the author.
+  if (target.pullRequest.authorAccountId === null) return refuse('AUTHOR_UNKNOWN');
 
   let requestedAs: 'PR_AUTHOR' | 'SERVICE_LEAD';
   if (request.actor.accountId === target.pullRequest.authorAccountId) {
@@ -296,6 +261,9 @@ export async function handleAcceptRisk(deps: BrainDeps, body: string): Promise<W
   }
   console.log(`${what} for ${logLabel(request.key)} eligible as ${requestedAs}`);
 
+  // Before there is anything to approve: whoever asked cannot be the one who grants it, whichever
+  // of several requests the ticket ends up under.
+  await deps.store.claimOnce(BRAIN_STORAGE.overrideRequested(request.key, request.actor.accountId));
   const ticket = await ticketFor(deps, target, request, requestedAs);
   if (!ticket.ok) return apiError('JIRA_FAILED', `${ticket.error.kind}: ${ticket.error.message}`);
   if (deps.signingKey !== null) {

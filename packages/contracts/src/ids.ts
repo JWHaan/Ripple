@@ -77,3 +77,13 @@ export function prKeyString(pr: PrRef): string {
 export function analysisKeyString(key: AnalysisKey): string {
   return `${prKeyString(key)}:${key.headSha}`;
 }
+
+/**
+ * The names of a claim that lasts a while: this period's and the next one's. A caller needs both,
+ * so any two callers less than a period apart collide, and a claim whose owner died frees itself
+ * within two periods without anything having to expire.
+ */
+export function claimPeriods(now: number, periodMs: number): readonly [number, number] {
+  const period = Math.floor(now / periodMs);
+  return [period, period + 1];
+}

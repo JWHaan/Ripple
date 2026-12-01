@@ -20,14 +20,15 @@ export function auditHolds(event: BrainAuditEvent, key: SigningKey): boolean {
 
 /**
  * Writes one sealed entry. With no key yet (nothing paired) there is nothing to seal with, so
- * the event is logged to the console only; callers say so in their message.
+ * the event is logged to the console only; callers say so in their message. With an `id`, the same
+ * entry can be written again, by whoever finds it missing, without there being two.
  */
-export async function audit(store: BrainStore, key: SigningKey | null, kind: BrainAuditKind, detail: AuditDetail, now: Date): Promise<void> {
+export async function audit(store: BrainStore, key: SigningKey | null, kind: BrainAuditKind, detail: AuditDetail, now: Date, id?: string): Promise<void> {
   if (key === null) {
     console.log(`brain audit (unsealed, not paired): ${kind} ${JSON.stringify(detail)}`);
     return;
   }
   const event = sealedEvent(kind, detail, key, isoNow(now));
-  await store.appendAudit(event);
+  await store.appendAudit(event, id);
   console.log(`brain audit: ${kind} ${JSON.stringify(detail)}`);
 }

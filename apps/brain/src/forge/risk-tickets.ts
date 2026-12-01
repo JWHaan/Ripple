@@ -17,14 +17,16 @@ const history = z.object({
 const HISTORY_PAGE = 100;
 const serverInfo = z.object({ baseUrl: z.string() });
 
-async function jira(path: ReturnType<typeof route>, what: string, body?: object): Promise<Result<unknown, TicketError>> {
+/** A Jira REST call as the app: GET without a body, otherwise POST unless `method` says PUT. */
+export async function jira(path: ReturnType<typeof route>, what: string, body?: object, method: 'POST' | 'PUT' = 'POST'): Promise<Result<unknown, TicketError>> {
   try {
     const response = await api.asApp().requestJira(
       path,
-      body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) },
+      body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) },
     );
     if (response.status === 401 || response.status === 403) return err({ kind: 'FORBIDDEN', message: `${what}: HTTP ${response.status}` });
     if (response.status === 400) return err({ kind: 'INVALID', message: `${what}: HTTP 400 ${(await response.text()).slice(0, 300)}` });
+    if (response.status === 404) return err({ kind: 'GONE', message: `${what}: HTTP 404` });
     if (!response.ok) return err({ kind: 'FAILED', message: `${what}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}` });
     return ok((await response.json()) as unknown);
   } catch (cause) {
@@ -47,7 +49,9 @@ const tracker: IssueTracker = {
     const result = await jira(route`/rest/api/3/search/jql`, 'search issue by label', { jql: `labels = "${label}" AND creator = currentUser()`, maxResults: 1, fields: ['summary'] });
     if (!result.ok) return result;
     const decoded = decodeValue(found, result.value);
-    const key = decoded.ok ? decoded.value.issues[0]?.key : undefined;
+    // An answer that cannot be read is not "there is none": a second issue would be created.
+    if (!decoded.ok) return err({ kind: 'FAILED', message: `search issue by label: ${decoded.error.message}` });
+    const key = decoded.value.issues[0]?.key;
     return key === undefined ? ok(null) : ticket(key);
   },
   async create(issue: JiraCreateIssueRequest): Promise<Result<RiskTicket, TicketError>> {

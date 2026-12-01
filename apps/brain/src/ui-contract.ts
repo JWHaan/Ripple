@@ -31,6 +31,43 @@ export interface AdminResolverApi {
   readonly saveSettings: { readonly payload: AdminSettings; readonly result: AdminResult };
 }
 
+/** A credential for an agent outside Atlassian, as the admin page lists it. Never the secret. */
+export interface AgentTokenView {
+  readonly id: string;
+  readonly label: string;
+  readonly issuedBy: string;
+  readonly repositories: readonly string[];
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+}
+
+export type AgentAccessView =
+  | { readonly status: 'FORBIDDEN' | 'UNAVAILABLE'; readonly message: string }
+  | { readonly status: 'READY'; readonly endpoint: string; readonly tokens: readonly AgentTokenView[] };
+
+/** Same resolver as AdminResolverApi; kept apart because it has its own section on the page. */
+export interface AgentAccessResolverApi {
+  readonly getAgentAccess: { readonly payload: Record<string, never>; readonly result: AgentAccessView };
+  /** `token` is returned exactly once; only its hash is stored. */
+  readonly issueAgentToken: {
+    readonly payload: { readonly label: string; readonly repositories: readonly string[]; readonly days: number };
+    readonly result: { readonly ok: boolean; readonly message: string; readonly token: string | null; readonly view: AgentAccessView };
+  };
+  readonly revokeAgentToken: { readonly payload: { readonly id: string }; readonly result: { readonly ok: boolean; readonly message: string; readonly view: AgentAccessView } };
+}
+
+/** An agent's petition for exactly the commit the card shows. Everything but `agent` is untrusted text. */
+export interface PetitionView {
+  readonly id: string;
+  readonly agent: string;
+  readonly onBehalfOf: string;
+  readonly justification: string;
+  readonly migrationStrategy: string | null;
+  readonly evidenceUrl: string | null;
+  readonly petitionedAt: string;
+}
+
 export type ConsentView =
   /** This issue is not a Ripple consent task. */
   | { readonly status: 'NOT_A_TASK' }
@@ -45,6 +82,8 @@ export type ConsentView =
       readonly affectedServices: readonly { readonly spaceKey: string; readonly name: string }[];
       readonly findings: readonly { readonly severity: string; readonly statement: string; readonly filePath: string }[];
       readonly signoffs: readonly { readonly spaceKey: string; readonly needed: number; readonly signers: readonly string[]; readonly verifiable: boolean }[];
+      /** Null when no agent petitioned for this commit, including when it did for an earlier one. */
+      readonly petition: PetitionView | null;
       readonly gateState: string;
       /** A newer commit replaced this one; nothing here can be signed. */
       readonly stale: boolean;

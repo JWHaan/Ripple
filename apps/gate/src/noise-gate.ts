@@ -56,6 +56,19 @@ function sidePath(raw: string): string | null {
   return path === '/dev/null' ? null : path.replace(/^[ab]\//, '');
 }
 
+/**
+ * Both paths of a `diff --git` header. ` b/` may also be part of a path, so the first one need not be
+ * where they meet. Only a rename or a copy names two of them, and has lines of its own to say which:
+ * everything else names one path twice, so they meet in the middle.
+ */
+function headerPaths(header: string): readonly [before: string, after: string] {
+  const middle = (header.length - 1) / 2;
+  const split = header[middle] === ' '
+    ? ['', header.slice(0, middle), header.slice(middle + 1)]
+    : /^("(?:\\.|[^"\\])*"|a\/.+?) ("(?:\\.|[^"\\])*"|b\/.+)$/.exec(header);
+  return [sidePath(split?.[1] ?? '') ?? '', sidePath(split?.[2] ?? '') ?? ''];
+}
+
 /** Splits a unified diff into per-file added/removed lines. Binary hunks carry no lines. */
 export function parseUnifiedDiff(diff: string): FileChange[] {
   const files: { path: string; previousPath?: string; opaque?: boolean; added: string[]; removed: string[] }[] = [];
@@ -64,9 +77,7 @@ export function parseUnifiedDiff(diff: string): FileChange[] {
   let inHunk = false;
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      const header = /^diff --git ("(?:\\.|[^"\\])*"|a\/.+?) ("(?:\\.|[^"\\])*"|b\/.+)$/.exec(line);
-      const before = sidePath(header?.[1] ?? '') ?? '';
-      const after = sidePath(header?.[2] ?? '') ?? '';
+      const [before, after] = headerPaths(line.slice('diff --git '.length));
       current = { path: after || before, added: [], removed: [] };
       if (before !== '' && before !== current.path) current.previousPath = before;
       files.push(current);
@@ -118,6 +129,7 @@ const IGNORED_PATH = [
 const DOC_DIRECTORY = /(^|\/)(?:(?:docs?|specs?|examples?)\/)+/gi;
 
 function isIgnoredPath(path: string): boolean {
+  if (RIPPLE_CONFIG_FILE.test(path)) return false;
   const considered = CONTRACT_FILE.some((pattern) => pattern.test(path)) ? path.replace(DOC_DIRECTORY, '$1') : path;
   return IGNORED_PATH.some((pattern) => pattern.test(considered));
 }
@@ -136,6 +148,8 @@ function isSubstantive(lines: readonly string[]): boolean {
 // --- D1–D5: path detectors -------------------------------------------------
 
 export const RIPPLE_CONFIG_RULE = 'D0.ripple-config';
+/** A directory of that name counts too: it would stand in the declaration's place. */
+const RIPPLE_CONFIG_FILE = /^ripple\.ya?ml(\/|$)/;
 export const UNREAD_DIFF_RULE = 'D0.unread-diff';
 
 interface PathRule {
@@ -154,7 +168,7 @@ const PATH_RULES: readonly PathRule[] = [
     kind: 'CONFIG_CONTRACT',
     severity: 'CRITICAL',
     label: 'Ripple downstream declaration',
-    patterns: [/^ripple\.ya?ml$/],
+    patterns: [RIPPLE_CONFIG_FILE],
   },
   {
     id: 'D1.schema-migration',
@@ -215,7 +229,7 @@ const CONTRACT_ELEMENT: readonly RegExp[] = [
   /^\s*"(\/[\w{}./-]+)"\s*:/, // OpenAPI path (JSON)
   /^\s*rpc\s+(\w+)\s*\(/, // protobuf rpc
   /^\s*(?:repeated\s+|optional\s+|required\s+)?[\w.]+\s+(\w+)\s*=\s*\d+\s*[;[]/, // protobuf field
-  /^\s*(\w+)\s*(?:\([^)]*\))?\s*:\s*\[?\w+!?\]?!?\s*$/, // GraphQL field
+  /^\s*(\w+)\s*(?:\([^)]*\)\s*)?:\s*\[?\w+!?\]?!?\s*$/, // GraphQL field
 ];
 
 const TOKEN_SHAPE =
@@ -238,8 +252,8 @@ function removedContractElements(file: FileChange): string[] {
 
 // --- assembly --------------------------------------------------------------
 
-/** Anything assigned to a secret-looking name, quoted or not, wherever it sits on the line. */
-const SECRET_ASSIGNMENT = /([\w.-]*(?:key|secret|token|password|passwd|credential)[\w.-]*["'`\]]*\s*\??(?:=>|:=|[=:])\s*)(\S.*)$/i;
+/** Anything assigned to a secret-looking name, quoted or not, wherever it sits on the line. Starts at the telling part of the name: what precedes it stays anyway. */
+const SECRET_ASSIGNMENT = /((?:key|secret|token|password|passwd|credential)[\w.-]*["'`\]]*\s*\??(?:=>|:=|[=:])\s*)(\S.*)$/i;
 /** Values that are secrets whatever they are called. */
 const SECRET_VALUES: readonly (readonly [RegExp, string])[] = [
   [/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, '$1 <redacted>'],
@@ -260,10 +274,12 @@ function excerptOf(file: FileChange, prefer: RegExp | null): string {
   const tag = (sign: string, lines: readonly string[]) => lines.map((line) => ({ sign, line }));
   const all = [...tag('-', file.removed), ...tag('+', file.added)];
   const chosen = prefer === null ? all : [...all.filter((l) => prefer.test(l.line)), ...all.filter((l) => !prefer.test(l.line))];
-  const text = chosen
-    .slice(0, MAX_EXCERPT_CHARS)
-    .map(({ sign, line }) => sign + redact(line))
-    .join('\n');
+  // No more lines than can show: each one costs.
+  let text = '';
+  for (const [index, { sign, line }] of chosen.entries()) {
+    if (text.length > MAX_EXCERPT_CHARS) break;
+    text += (index === 0 ? '' : '\n') + sign + redact(line);
+  }
   return text.length <= MAX_EXCERPT_CHARS ? text : `${text.slice(0, MAX_EXCERPT_CHARS - 1)}…`;
 }
 
@@ -285,7 +301,9 @@ function detect(file: FileChange): SurfaceFinding[] {
   if (paths.length === 0) return [];
   const changed = [...file.added, ...file.removed];
   const renamed = file.previousPath !== undefined && file.previousPath !== file.path;
-  if (!isSubstantive(changed) && !renamed && file.opaque !== true) return [];
+  // What looks like a comment in code need not be one in YAML: a line of dashes breaks the declaration.
+  const isDeclaration = RIPPLE_CONFIG_FILE.test(file.path);
+  if (!isDeclaration && !isSubstantive(changed) && !renamed && file.opaque !== true) return [];
 
   const counts = `(+${file.added.length} −${file.removed.length})`;
   const findings: SurfaceFinding[] = [];
@@ -349,13 +367,20 @@ export function sortFindings(findings: readonly SurfaceFinding[]): SurfaceFindin
   return [...findings].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || a.filePath.localeCompare(b.filePath));
 }
 
+/**
+ * A finding's path and statement are only displayed from here on. The contract allows 1000 characters;
+ * this is less, because fifty findings have to fit into one stored value of 240 KiB.
+ */
+const MAX_TEXT = 300;
+
 /** The bounded summary Brain receives. `findings` may be a superset of what is kept; the cap applies here only. */
 export function summaryOf(files: readonly FileChange[], findings: readonly SurfaceFinding[], inputTruncated = false): DiffSummary {
   return {
     filesChanged: files.length,
     linesAdded: files.reduce((sum, file) => sum + file.added.length, 0),
     linesRemoved: files.reduce((sum, file) => sum + file.removed.length, 0),
-    findings: findings.slice(0, MAX_FINDINGS),
+    // Cut to what the contract allows: one very long path must not make the whole request undecodable.
+    findings: findings.slice(0, MAX_FINDINGS).map((found) => ({ ...found, filePath: found.filePath.slice(0, MAX_TEXT), statement: found.statement.slice(0, MAX_TEXT) })),
     truncated: inputTruncated || findings.length > MAX_FINDINGS,
   };
 }

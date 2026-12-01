@@ -8,8 +8,8 @@
  *   FAILED      the gate applies and is not satisfied (or its state cannot be established)
  *   INELIGIBLE  the gate does not apply to this pull request; merging is not blocked
  */
-import { verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
-import { appendAudit, evaluateHead } from './intake.ts';
+import { analysisKeyString, verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
+import { appendAudit, auditDecisions, evaluateHead } from './intake.ts';
 import { prRefFromEvent } from './pr-hook.ts';
 import { signoffAttested, exceptionAttested } from './seals.ts';
 import type { GateDeps } from './ports.ts';
@@ -56,7 +56,12 @@ export function outstandingSpaces(record: Pending): string[] {
  * the attestation Brain made for them, and a CLEARED record must still match its approval counts.
  * Returns the reason to block, or null when the record is what it claims to be.
  */
-export function integrityFailure(record: GateRecord, keys: readonly SigningKey[]): string | null {
+export function integrityFailure(record: GateRecord, keys: readonly SigningKey[], live: AnalysisKey): string | null {
+  // A genuine record of another commit, moved under this one's storage key, proves nothing about it.
+  const about = ['verdict' in record ? record.verdict.key : record.key, record.key];
+  if (about.some((key) => analysisKeyString(key) !== analysisKeyString(live))) {
+    return 'BLOCKED: ATTESTATION_INVALID: the stored record for this commit is about a different one. Push a new commit to analyse it again.';
+  }
   const key: AnalysisKey = record.key;
   if ('verdict' in record) {
     if (!verdictAttested(record.verdict, keys)) {
@@ -77,10 +82,10 @@ export function integrityFailure(record: GateRecord, keys: readonly SigningKey[]
 }
 
 /** Pure: stored record + paired keys -> outcome. */
-export function decide(record: GateRecord, keys: readonly SigningKey[]): MergeCheckOutcome {
+export function decide(record: GateRecord, keys: readonly SigningKey[], live: AnalysisKey): MergeCheckOutcome {
   const status = CHECK_STATUS[record.state];
   const of = (message: string): MergeCheckOutcome => ({ status, state: record.state, message });
-  const tampered = integrityFailure(record, keys);
+  const tampered = integrityFailure(record, keys, live);
   if (tampered !== null) return { status: 'FAILED', state: record.state, message: tampered };
 
   switch (record.state) {
@@ -146,7 +151,9 @@ export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent)
     case 'NOT_PAIRED':
       return { status: 'FAILED', state: null, message: intake.message };
     case 'EVALUATED': {
-      const outcome = decide(intake.record, deps.verifyKeys);
+      const outcome = decide(intake.record, deps.verifyKeys, { ...intake.snapshot.ref, headSha: intake.snapshot.headSha });
+      // What lets a commit through is on record by then, even if the call that stored it died first.
+      if (outcome.status === 'PASSED') await auditDecisions(deps, intake.record);
       await appendAudit(deps, intake.record.key, {
         type: 'MERGE_CHECK_EVALUATED',
         trigger: event.trigger?.type ?? 'unknown',

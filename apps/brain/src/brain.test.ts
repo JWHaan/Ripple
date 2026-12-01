@@ -9,6 +9,7 @@ import {
   decodeJson,
   factsOf,
   ok,
+  parseJiraIssueKey,
   signRequest,
   verdictSchema,
   type AnalyzeRequest,
@@ -146,7 +147,7 @@ test('worker: every declared downstream space requires sign-off, with its resolv
   assert.equal(pushed, true);
   assert.deepEqual(h.gate.pushed, [attestVerdict(verdict, TEST_KEY)]);
   const stored = await h.store.getAnalysis(verdict.key);
-  assert.ok(stored?.state === 'COMPLETE' && stored.pushedToGate);
+  assert.ok(stored?.state === 'COMPLETE');
 });
 
 test('worker: no downstream spaces means no sign-off; unknown spaces and Jira errors fail closed', async () => {
@@ -544,7 +545,13 @@ test('override: refused when the author is unknown, the officer cannot be named,
     withOverrides(h);
     h.spaces.add('PLAT', 'Platform Development', PLAT_LEAD);
     await analyse(h, analyzeRequest(change));
-    await acceptRisk(h, PLAT_LEAD);
+    const requested = await acceptRisk(h, PLAT_LEAD);
+    if (reason === 'AUTHOR_UNKNOWN') {
+      // Nobody could act on such a request, so none is filed. One from before that rule may exist, though.
+      assert.deepEqual([requested.body.outcome, requested.body.reason, h.tickets.created.length], ['REJECTED', 'AUTHOR_UNKNOWN', 0]);
+      const ticket = { issueKey: parseJiraIssueKey('RISK-1') as never, issueUrl: 'https://acme.atlassian.net/browse/RISK-1' };
+      await h.store.putRisk(ticket.issueKey, { v: 'v1', key: KEY as never, requester: PLAT_LEAD, justification: 'Hotfix for a production incident.', dueDate: '2026-12-10' as never, ticket, createdAt: '2026-11-26T10:00:00.000Z' as never });
+    }
     sabotage(h);
     await handleIssueUpdated(h.deps, transition('RISK-1', OFFICER.accountId));
     assert.equal(h.gate.decisions.length, 0, reason);
@@ -573,4 +580,148 @@ test('override: a lost ticket index is repaired when the request is repeated', a
   await acceptRisk(h, AUTHOR);
   await handleIssueUpdated(h.deps, transition('RISK-1', OFFICER.accountId));
   assert.equal(h.gate.decisions.length, 1);
+});
+
+test('worker: two runs of one analysis: the first answer stands, and Gate is not sent a second', async () => {
+  const h = brainHarness();
+  await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+  // The slower run finds Jira changed meanwhile, so it would answer differently.
+  const slow = h.spaces.getSpace.bind(h.spaces);
+  let first = true;
+  h.spaces.getSpace = async (key) => {
+    if (first) {
+      first = false;
+      await runAnalysisJob(h.deps, KEY);
+      h.graph.failure = { kind: 'FAILED', message: 'HTTP 503' };
+    }
+    return slow(key);
+  };
+  assert.deepEqual(await runAnalysisJob(h.deps, KEY), { kind: 'SKIPPED', reason: 'ALREADY_COMPLETE' });
+  assert.equal(h.gate.pushed.length, 1);
+  const record = await h.store.getAnalysis(KEY);
+  assert.ok(record?.state === 'COMPLETE' && record.verdict.status === 'COMPLETE');
+  assert.ok(record.verdict.signoffRequirements.every((requirement) => requirement.roster.status === 'VERIFIED'));
+  assert.deepEqual(record.verdict, (({ attestation: _seal, ...verdict }) => verdict)(h.gate.pushed[0] as CompleteVerdict & { attestation?: unknown }), 'what people sign by is what Gate was told');
+});
+
+test('worker: an analysis that cannot be stored becomes a FAILED verdict that Gate learns of, and only its size is final', async () => {
+  const huge = Array.from({ length: 300 }, (_, n) => ({ accountId: `712020:member-${n}`, displayName: `Member ${n} ${'x'.repeat(3000)}` }) as typeof MIA);
+  for (const [members, retryable] of [[[MO, MIA], true], [huge, false]] as const) {
+    const h = brainHarness();
+    h.graph.members.set(MOBILE_TEAM.teamAri, [...members]);
+    await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+    const finish = h.store.finishAnalysis.bind(h.store);
+    h.store.finishAnalysis = async () => {
+      throw new Error('KVS: 429');
+    };
+    const outcome = await runAnalysisJob(h.deps, KEY);
+    assert.ok(outcome.kind === 'DONE' && outcome.pushed && outcome.verdict.status === 'FAILED');
+    assert.deepEqual([outcome.verdict.error.code, outcome.verdict.error.retryable], ['INTERNAL', retryable]);
+    assert.deepEqual(h.gate.pushed.map((verdict) => verdict.status), ['FAILED']);
+    assert.equal(h.consentTasks.created.length, 0);
+    // Storage is back, and Gate asks again: what was only an outage is over.
+    h.store.finishAnalysis = finish;
+    await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+    const again = await runAnalysisJob(h.deps, KEY);
+    assert.equal(again.kind === 'DONE' ? again.verdict.status : again.reason, retryable ? 'COMPLETE' : 'ALREADY_COMPLETE');
+  }
+});
+
+test('worker: a second delivery can neither hide a finished analysis nor replace it, at whatever point it runs or dies', async () => {
+  // Each storage step of the second delivery in turn, with the first one finishing right before it.
+  for (const second of ['dies', 'fails', 'succeeds'] as const) {
+    for (let nth = 1; nth <= 6; nth += 1) {
+      const h = brainHarness();
+      await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+      let count = 0;
+      let first: Promise<unknown> | null = null;
+      const store = new Proxy(h.store, {
+        get(object, name) {
+          const member: unknown = Reflect.get(object, name);
+          if (typeof member !== 'function') return member;
+          return async (...args: unknown[]): Promise<unknown> => {
+            if (first !== null && second === 'dies') throw new Error('invocation killed');
+            count += 1;
+            if (count === nth) {
+              first = runAnalysisJob(h.deps, KEY);
+              await first;
+              if (second === 'fails') h.spaces.failure = { kind: 'UNAVAILABLE', message: 'HTTP 503' };
+            }
+            return Reflect.apply(member, object, args);
+          };
+        },
+      });
+      await runAnalysisJob({ ...h.deps, store }, KEY).catch(() => null);
+      if (first === null) continue;
+      const record = await h.store.getAnalysis(KEY);
+      const at = `second delivery ${second}, first one done before its step ${nth}`;
+      assert.ok(record?.state === 'COMPLETE' && record.verdict.status === 'COMPLETE', at);
+      // Told twice is the same as told once, if it is the same.
+      assert.ok(h.gate.pushed.length > 0 && h.gate.pushed.every((verdict) => JSON.stringify(verdict) === JSON.stringify(h.gate.pushed[0])), at);
+      h.spaces.failure = null;
+      assert.equal((await signoff(h, 'MPLAT', MIA)).body.outcome, 'RECORDED', at);
+    }
+  }
+});
+
+test('worker: a failed attempt is not written again after its push, when the next one may be queued already', async () => {
+  const h = brainHarness();
+  await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+  h.spaces.failure = { kind: 'UNAVAILABLE', message: 'HTTP 503' };
+  const push = h.gate.pushVerdict.bind(h.gate);
+  h.gate.pushVerdict = async (verdict) => {
+    const answer = await push(verdict);
+    // Gate asks for the next attempt as soon as it has the answer to this one.
+    h.spaces.failure = null;
+    await call(h, BRAIN_ROUTES.analyze, analyzeRequest());
+    h.gate.pushVerdict = push;
+    return answer;
+  };
+  const outcome = await runAnalysisJob(h.deps, KEY);
+  assert.ok(outcome.kind === 'DONE' && outcome.verdict.status === 'FAILED');
+  assert.equal((await h.store.getAnalysis(KEY))?.state, 'QUEUED');
+  const next = await runAnalysisJob(h.deps, KEY);
+  assert.ok(next.kind === 'DONE' && next.verdict.status === 'COMPLETE');
+  assert.deepEqual(h.gate.pushed.map((verdict) => verdict.status), ['FAILED', 'COMPLETE']);
+});
+
+test('override: whoever asked for it cannot grant it, even if somebody else asked first, or their own request was lost half way', async () => {
+  const lead = async (arrange: (h: BrainHarness) => Promise<void>) => {
+    const h = brainHarness();
+    withOverrides(h, [PLAT_LEAD.accountId]);
+    h.spaces.add('PLAT', 'Platform Development', PLAT_LEAD);
+    await analyse(h);
+    await arrange(h);
+    await handleIssueUpdated(h.deps, transition('RISK-1', PLAT_LEAD.accountId));
+    return [h.gate.decisions.length, h.store.audit.at(-1)?.detail.reason];
+  };
+  const refused = [0, 'OFFICER_IS_REQUESTER'];
+  assert.deepEqual(await lead(async (h) => void (await acceptRisk(h, PLAT_LEAD))), refused);
+  // The author asked first, so the ticket is filed under them. The lead then asked as well.
+  assert.deepEqual(await lead(async (h) => void (await acceptRisk(h, AUTHOR), await acceptRisk(h, PLAT_LEAD))), refused);
+  // The lead's request opened the ticket and died before it was recorded. The author's finds and records it.
+  assert.deepEqual(
+    await lead(async (h) => {
+      const put = h.store.putException.bind(h.store);
+      h.store.putException = async () => Promise.reject(new Error('invocation killed'));
+      await acceptRisk(h, PLAT_LEAD).catch(() => null);
+      h.store.putException = put;
+      await acceptRisk(h, AUTHOR);
+    }),
+    refused,
+  );
+  // Somebody who did not ask can.
+  const [decisions] = await lead(async (h) => void (await acceptRisk(h, AUTHOR)));
+  assert.equal(decisions, 1);
+});
+
+test('analyze: a job that could not be queued is queued by the very next request, not ten minutes later', async () => {
+  const h = brainHarness();
+  const enqueue = h.queue.enqueue.bind(h.queue);
+  h.queue.enqueue = async () => ({ ok: false, error: 'HTTP 503' }) as never;
+  assert.equal((await call(h, BRAIN_ROUTES.analyze, analyzeRequest())).statusCode, 500);
+  h.queue.enqueue = enqueue;
+  assert.equal(JSON.parse((await call(h, BRAIN_ROUTES.analyze, analyzeRequest())).body).state, 'ACCEPTED');
+  assert.equal(h.queue.jobs.length, 1);
+  assert.equal(JSON.parse((await call(h, BRAIN_ROUTES.analyze, analyzeRequest())).body).state, 'IN_PROGRESS');
 });

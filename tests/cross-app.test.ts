@@ -1,7 +1,6 @@
 /**
  * Wire-contract test across both apps: Gate's real client code talks to Brain's real
- * router and vice versa, over an in-memory transport that carries only what HTTP would
- * (URL, headers, body). Everything else — storage, Bitbucket, Compass, the model — is faked.
+ * router and vice versa (see wiring.ts).
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -9,8 +8,6 @@ import {
   BRAIN_ROUTES,
   GATE_ROUTES,
   acceptRiskResponseSchema,
-  pairProofResponseSchema,
-  statusResponseSchema,
   analysisKeyString,
   verdictAttested,
   attest,
@@ -18,21 +15,15 @@ import {
   factsOf,
   signRequest,
   analyzeResponseSchema,
-  decisionPushResponseSchema,
   signoffResponseSchema,
   signedCall,
-  verdictPushResponseSchema,
   type HttpPost,
-  type SigningKey,
-  type WebTriggerRequestShape,
-  type WebTriggerResponseShape,
 } from '@ripple/contracts';
 import { handleBrainRequest } from '../apps/brain/src/router.ts';
 import { approveConsent, consentView } from '../apps/brain/src/consent.ts';
 import { saveSettingsFromAdmin } from '../apps/brain/src/admin.ts';
 import { handleIssueUpdated } from '../apps/brain/src/override.ts';
 import { generateCode, unpair } from '../apps/brain/src/pairing.ts';
-import type { GateClient } from '../apps/brain/src/ports.ts';
 import { depsFor, newNonce, pairGate } from '../apps/gate/src/pairing.ts';
 import { AUTHOR, MIA, MO, brainHarness, person } from '../apps/brain/src/testing/fakes.ts';
 import { runAnalysisJob } from '../apps/brain/src/worker.ts';
@@ -42,59 +33,8 @@ import { handlePullRequestEvent } from '../apps/gate/src/pr-hook.ts';
 import { acceptRisk, getPanelView, panelContextFrom, submitSignoff, type PanelContext } from '../apps/gate/src/panel.ts';
 import { handleGateRequest } from '../apps/gate/src/router.ts';
 import { RIPPLE_YML, SHA_A, SHA_B, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness } from '../apps/gate/src/testing/fakes.ts';
-import type { MergeCheckEvent, PullRequestEvent } from '../apps/gate/src/types.ts';
+import { BRAIN_URL, GATE_URL, SHARED, checkEvent, gateClientOver, prEvent, transport, wire, type Router } from './wiring.ts';
 
-const GATE_URL = 'https://gate-install.webtrigger.atlassian.app/public/gate-id';
-const BRAIN_URL = 'https://brain-install.webtrigger.atlassian.app/public/brain-id';
-const SHARED: SigningKey = { id: '2026-11', secret: 'shared-secret-'.repeat(4) };
-
-type Router = (request: WebTriggerRequestShape) => Promise<WebTriggerResponseShape>;
-
-/** Delivers a POST to whichever app owns the URL, the way Forge would. */
-function transport(routers: Record<string, Router>, log: string[]): HttpPost {
-  return async (url, init) => {
-    const base = Object.keys(routers).find((candidate) => url.startsWith(candidate));
-    assert.ok(base, `egress to unexpected host: ${url}`);
-    const userPath = url.slice(base.length);
-    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name, [value]]));
-    const response = await routers[base]!({ method: init.method, userPath, headers, body: init.body });
-    log.push(`POST ${userPath} -> ${response.statusCode}`);
-    return { status: response.statusCode, text: async () => response.body };
-  };
-}
-
-function wire(gateKey: SigningKey = SHARED, brainKey: SigningKey = SHARED) {
-  const log: string[] = [];
-  const routers: Record<string, Router> = {};
-  const post = transport(routers, log);
-  const brain = brainHarness();
-  const send = { ...gateClientOver(post, GATE_URL, brainKey, () => gate.clock.now.getTime()) };
-  const gate = gateHarness({
-    analyze: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, gateKey, gate.clock.now.getTime()),
-    signoff: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.signoff, request, signoffResponseSchema, gateKey, gate.clock.now.getTime()),
-    acceptRisk: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, gateKey, gate.clock.now.getTime()),
-  });
-  const gateDeps = { ...gate.deps, verifyKeys: [gateKey], signingKey: gateKey };
-  const brainDeps = { ...brain.deps, gate: send, verifyKeys: [brainKey], signingKey: brainKey, now: gate.deps.now };
-  routers[GATE_URL] = (request) => handleGateRequest(gateDeps, request);
-  routers[BRAIN_URL] = (request) => handleBrainRequest(brainDeps, request);
-  return { gate, brain, gateDeps, brainDeps, log };
-}
-
-/** The same calls apps/brain/src/forge/gate-client.ts makes, over the in-memory transport. */
-function gateClientOver(post: HttpPost, url: string, key: SigningKey, now: () => number): GateClient {
-  return {
-    pushVerdict: (verdict) => signedCall(post, url, GATE_ROUTES.verdict, { v: 'v1', verdict }, verdictPushResponseSchema, key, now()),
-    pushDecision: (decision) => signedCall(post, url, GATE_ROUTES.decision, { v: 'v1', decision }, decisionPushResponseSchema, key, now()),
-    status: (request) => signedCall(post, url, GATE_ROUTES.status, request, statusResponseSchema, key, now()),
-    ping: (request) => signedCall(post, url, GATE_ROUTES.ping, request, pairProofResponseSchema, key, now()),
-    unpair: (request) => signedCall(post, url, GATE_ROUTES.unpair, request, pairProofResponseSchema, key, now()),
-  };
-}
-
-const wrapped = { workspace: { uuid: `{${TEST_PR.workspaceUuid}}` }, repository: { uuid: `{${TEST_PR.repoUuid}}` } };
-const prEvent = { ...wrapped, eventType: 'avi:bitbucket:created:pullrequest', pullrequest: { id: TEST_PR.prId } } as unknown as PullRequestEvent;
-const checkEvent: MergeCheckEvent = { ...wrapped, pullrequest: { id: TEST_PR.prId }, trigger: { type: 'on-merge' } };
 
 test('end to end: PR opened -> analyze -> queue -> blast radius -> signed verdict -> merge blocked on sign-off', async () => {
   const { gate, brain, gateDeps, brainDeps, log } = wire();

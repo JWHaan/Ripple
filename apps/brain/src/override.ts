@@ -3,8 +3,8 @@
  * Brain opened for an override request, moved to the configured override status by a configured
  * officer, releases the gate (RISK_ACCEPTED, attested). Anything else is refused and audited.
  *
- * The author, co-authors and the requester can never be the officer, and nothing here reads an
- * LLM. An empty override status or officer list means nobody can override.
+ * The author, co-authors, the requester and anyone an AI agent petitioned for can never be the
+ * officer, and nothing here reads an LLM. An empty override status or officer list means nobody can override.
  */
 import {
   attest,
@@ -18,7 +18,9 @@ import {
 } from '@ripple/contracts';
 import { z } from 'zod';
 import { audit } from './audit.ts';
-import { isAuthorOrCoAuthor, push } from './decisions.ts';
+import { push } from './decisions.ts';
+import { officerRefusal, requestedOverride, type OfficerRefusal } from './eligibility.ts';
+import { petitionedMeanwhile, sponsors } from './mcp/petition.ts';
 import type { BrainDeps } from './ports.ts';
 
 /**
@@ -44,9 +46,7 @@ export type OverrideRefusal =
   | 'ANALYSIS_NOT_COMPLETE'
   | 'AUTHOR_UNKNOWN'
   | 'OFFICER_UNVERIFIABLE'
-  | 'OFFICER_IS_AUTHOR'
-  | 'OFFICER_IS_CO_AUTHOR'
-  | 'OFFICER_IS_REQUESTER'
+  | OfficerRefusal
   | 'NO_JUSTIFICATION';
 
 /** Handles one `avi:jira:updated:issue` event. Never throws: every outcome is logged or audited. */
@@ -90,10 +90,12 @@ export async function handleIssueUpdated(deps: BrainDeps, event: unknown): Promi
   // The name comes from Jira's own history of the ticket: co-authors are partly known only by name.
   const name = await deps.tickets.actorName(issueKey, officerId);
   if (!name.ok || name.value === null) return refuse('OFFICER_UNVERIFIABLE');
-  if (officerId === pullRequest.authorAccountId) return refuse('OFFICER_IS_AUTHOR');
-  if (isAuthorOrCoAuthor(pullRequest, officerId, name.value)) return refuse('OFFICER_IS_CO_AUTHOR');
-  if (officerId === record.requester.accountId) return refuse('OFFICER_IS_REQUESTER');
+  const requested = await requestedOverride(deps.store, record.key, officerId, record);
+  const refusal = officerRefusal(pullRequest, officerId, name.value, requested, await sponsors(deps.store, record.key));
+  if (refusal !== null) return refuse(refusal);
   if (record.justification.trim() === '') return refuse('NO_JUSTIFICATION');
+
+  if (await petitionedMeanwhile(deps, record.key, officerId)) return refuse('OFFICER_IS_PETITIONER');
 
   const body = {
     type: 'RISK_ACCEPTED' as const,

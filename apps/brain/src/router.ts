@@ -60,6 +60,8 @@ async function analyze(deps: BrainDeps, body: string): Promise<WebTriggerRespons
   const queued = await deps.queue.enqueue(request.key);
   if (!queued.ok) {
     console.error(`enqueue failed: ${queued.error}`);
+    // Nobody is at work on it, so the next request must not be told that somebody is.
+    await deps.store.putAnalysis({ state: 'QUEUED', v: CONTRACT_VERSION, key: request.key, request, updatedAt: isoNow(new Date(0)) });
     return apiError('INTERNAL', 'analysis could not be queued');
   }
   return reply(202, { ...keyed, state: 'ACCEPTED' });

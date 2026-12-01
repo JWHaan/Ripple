@@ -9,8 +9,10 @@
  * Gate URL, workspace, risk settings) lives in Forge storage, written by the admin page.
  */
 import type {
+  AccountId,
   AnalysisKey,
   AnalyzeRequest,
+  CompleteVerdict,
   ContractVersion,
   DiffSummary,
   ImpactNarrative,
@@ -18,6 +20,7 @@ import type {
   IsoTimestamp,
   JiraIssueKey,
   Likelihood,
+  PrRef,
   PullRequestDescriptor,
   RepoDescriptor,
   RiskTicket,
@@ -40,6 +43,8 @@ export const ANALYSIS_QUEUE = 'ripple-analysis';
 export const MAX_LEAD_TEAMS = 1;
 /** Cap on the owning teams of one space; equals the wire schema's limit. */
 export const MAX_SPACE_TEAMS = 10;
+/** People agents may petition for on one commit. Bounds a read that every sign-off makes. */
+export const MAX_SPONSORS = 50;
 /** Cap on the size of one sign-off roster. */
 export const MAX_ROSTER_MEMBERS = 100;
 
@@ -77,6 +82,7 @@ export interface NarrativeValidation {
 
 export type AdfInline =
   | { readonly type: 'text'; readonly text: string; readonly marks?: readonly AdfMark[] }
+  | { readonly type: 'mention'; readonly attrs: { readonly id: string } }
   | { readonly type: 'hardBreak' };
 
 export type AdfMark =
@@ -87,7 +93,13 @@ export type AdfMark =
 export type AdfBlock =
   | { readonly type: 'paragraph'; readonly content: readonly AdfInline[] }
   | { readonly type: 'heading'; readonly attrs: { readonly level: 1 | 2 | 3 }; readonly content: readonly AdfInline[] }
-  | { readonly type: 'bulletList'; readonly content: readonly AdfListItem[] };
+  | { readonly type: 'bulletList'; readonly content: readonly AdfListItem[] }
+  | {
+      readonly type: 'panel';
+      readonly attrs: { readonly panelType: 'info' | 'note' | 'warning' | 'success' | 'error' };
+      /** Jira accepts only these inside a panel. */
+      readonly content: readonly Extract<AdfBlock, { type: 'paragraph' | 'heading' | 'bulletList' }>[];
+    };
 
 export interface AdfListItem {
   readonly type: 'listItem';
@@ -142,10 +154,11 @@ export type AnalysisRecord =
       /** Absent on records written before the consent view existed. */
       readonly diff?: DiffSummary | undefined;
       readonly repo?: RepoDescriptor | undefined;
-      /** false until Gate acknowledged the push; `/v1/verdict` covers the gap. */
-      readonly pushedToGate: boolean;
       readonly updatedAt: IsoTimestamp;
     };
+
+/** The analysis of a commit that people sign by. A FAILED one is not: Gate may ask for another. */
+export type FinishedAnalysis = Extract<AnalysisRecord, { readonly state: 'COMPLETE' }> & { readonly verdict: CompleteVerdict };
 
 /** An accepted-risk REQUEST. Nothing reaches Gate until a risk officer moves the ticket. */
 export interface RiskExceptionRecord {
@@ -173,6 +186,68 @@ export interface ConsentRecord {
   readonly spaceKey: SpaceKey;
   readonly issueKey: JiraIssueKey;
   readonly analyzedAt: IsoTimestamp;
+}
+
+/** Attempts to post one petition. Generous, because they are minutes apart and a commit does not last. */
+export const MAX_PETITION_ATTEMPTS = 10;
+/** Commits of one pull request that one space can be petitioned for. */
+export const MAX_PETITIONS_PER_PR = 20;
+
+/**
+ * One attempt of an AI agent to have one space consent to one commit. It is addressed by that commit,
+ * so a new head has no petition by construction, exactly as it has no sign-offs.
+ */
+export interface PetitionRecord {
+  readonly v: ContractVersion;
+  readonly id: string;
+  readonly key: AnalysisKey;
+  readonly spaceKey: SpaceKey;
+  readonly issueKey: JiraIssueKey;
+  /**
+   * OPENED: nothing has been put on record or in front of anybody yet. REFUSED: and it never will be.
+   * POSTING: it may be in front of people any moment. FAILED: Jira refused or did not answer, so it
+   * may be all the same. That an attempt is void is not a state, see BRAIN_STORAGE.petitionVoid: only
+   * the call that opened an attempt writes its record.
+   */
+  readonly state: 'OPENED' | 'POSTING' | 'POSTED' | 'FAILED' | 'REFUSED';
+  /** Counted from 1. Each attempt has a record, and a comment, of its own: none ever touches another's. */
+  readonly attempt: number;
+  /** Trusted: from the credential or the Forge context, never from what the agent says it is. */
+  readonly agent: string;
+  /** Which credential was used, e.g. `token 1f3a…`: labels are not unique. */
+  readonly credential: string;
+  readonly onBehalfOf: AccountId;
+  /** Untrusted agent text, already stripped of control and direction-override characters. */
+  readonly justification: string;
+  readonly migrationStrategy: string | null;
+  readonly evidenceUrl: string | null;
+  readonly commentId: string | null;
+  readonly updatedAt: IsoTimestamp;
+}
+
+/** The last VERIFIED roster of a space. Only ever an estimate; never used to authorise anyone. */
+export interface RosterEstimate {
+  readonly v: ContractVersion;
+  readonly spaceKey: SpaceKey;
+  readonly members: readonly RosterMember[];
+  readonly resolvedAt: IsoTimestamp;
+}
+
+/** A credential for an agent outside Atlassian. Only the hash of its secret is stored. */
+export interface AgentTokenRecord {
+  readonly v: ContractVersion;
+  /** 16 hex characters, public: the part of the token that names this record. */
+  readonly id: string;
+  readonly secretHash: string;
+  readonly label: string;
+  /** The admin who issued it. Every call is made on this person's behalf. */
+  readonly issuedBy: AccountId;
+  /** Lower-case `workspace/repo`. The token is useless for any other repository. */
+  readonly repositories: readonly string[];
+  readonly workspaceUuid: WorkspaceUuid;
+  readonly issuedAt: IsoTimestamp;
+  readonly expiresAt: IsoTimestamp;
+  readonly revokedAt: IsoTimestamp | null;
 }
 
 /** One-time pairing code. Kept as a secret: the code and seed together derive the pairing key. */
@@ -210,7 +285,11 @@ export type BrainAuditKind =
   | 'OVERRIDE_ACCEPTED'
   | 'OVERRIDE_REFUSED'
   | 'CONSENT_APPROVED'
-  | 'CONSENT_REFUSED';
+  | 'CONSENT_REFUSED'
+  | 'AGENT_PETITIONED'
+  | 'AGENT_PETITION_VOIDED'
+  | 'AGENT_TOKEN_ISSUED'
+  | 'AGENT_TOKEN_REVOKED';
 
 /** `seal` is HMAC over the event without `seal`, under the key named by `keyId`. */
 export interface BrainAuditEvent {
@@ -222,6 +301,40 @@ export interface BrainAuditEvent {
 }
 
 export const BRAIN_STORAGE = {
+  /** -> PetitionRecord, created once, without gaps. Addressed by commit, so a new head has none. */
+  petition: (key: AnalysisKey, spaceKey: SpaceKey, attempt: number): string => `petition:${analysisKeyString(key)}:${spaceKey}:${attempt}`,
+  /**
+   * -> { headSha }: a commit of this pull request that this space was petitioned for. Write-once,
+   * filled from 1 without gaps, before there is a petition. So whoever moves the card can find every
+   * petition there ever was, and nobody can make them forget one.
+   */
+  petitioned: (pr: PrRef, spaceKey: SpaceKey, slot: number): string => `petitioned:${prKeyString(pr)}:${spaceKey}:${slot}`,
+  /**
+   * Set before a person's consent to a commit is sent, and read by a petition on their behalf after
+   * it has made them a sponsor. Each side writes before it reads, so at least one sees the other.
+   * By commit and nothing else: the same one can be in two pull requests, and survives a new pairing.
+   */
+  deciding: ({ headSha }: AnalysisKey, accountId: AccountId): string => `deciding:${headSha}:${accountId}`,
+  /** -> { accountId }. Write-once, filled from 1 without gaps, by commit for the same reason. */
+  sponsor: ({ headSha }: AnalysisKey, slot: number): string => `sponsor:${headSha}:${slot}`,
+  /** Write-once claim on opening a card, so that two callers do not open two. */
+  cardTurn: (prKey: string, spaceKey: SpaceKey, period: number): string => `card-turn:${prKey}:${spaceKey}:${period}`,
+  /** Write-once: this attempt is void. A marker of its own, so that it can neither overwrite nor be overwritten. */
+  petitionVoid: (key: AnalysisKey, spaceKey: SpaceKey, attempt: number): string => `petition-void:${analysisKeyString(key)}:${spaceKey}:${attempt}`,
+  /** Write-once: nothing in Jira still shows this attempt as if it stood. */
+  petitionSettled: (key: AnalysisKey, spaceKey: SpaceKey, attempt: number): string => `petition-settled:${analysisKeyString(key)}:${spaceKey}:${attempt}`,
+  /** -> RosterEstimate */
+  rosterEstimate: (spaceKey: SpaceKey): string => `roster-estimate:${spaceKey}`,
+  /** -> AgentTokenRecord */
+  agentToken: (id: string): string => `agent-token:${id}`,
+  /** -> string[] of token ids, newest first, for the admin page only */
+  agentTokenIndex: 'agent-tokens',
+  /** Write-once slot in one token's one-minute window. */
+  agentCall: (tokenId: string, minute: number, slot: number): string => `agent-call:${tokenId}:${minute}:${slot}`,
+  /** -> FinishedAnalysis, written once */
+  finished: (key: AnalysisKey): string => `verdict:${analysisKeyString(key)}`,
+  /** Write-once: this person has asked for an override of this commit, so they cannot be the one who grants it. */
+  overrideRequested: (key: AnalysisKey, accountId: AccountId): string => `override-requested:${analysisKeyString(key)}:${accountId}`,
   /** -> AnalysisRecord */
   analysis: (key: AnalysisKey): string => `analysis:${analysisKeyString(key)}`,
   /** -> RiskExceptionRecord, one per commit */
@@ -241,6 +354,8 @@ export const BRAIN_STORAGE = {
   /** single-claim markers, written with FAIL_IF_EXISTS */
   attemptSlot: (offerId: string, n: number): string => `pairing-attempt:${offerId}:${n}`,
   pairingUsed: (offerId: string): string => `pairing-used:${offerId}`,
+  /** Write-once: the pairing with this key was unpaired or replaced, so it can no longer be confirmed. */
+  pairingEnded: (keyId: string): string => `pairing-ended:${keyId}`,
   /** -> BrainAuditEvent; one entry per event */
   audit: (id: string): string => `audit:${id}`,
 } as const;

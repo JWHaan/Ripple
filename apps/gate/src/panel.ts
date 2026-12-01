@@ -36,7 +36,6 @@ import { decide } from './merge-check.ts';
 import type { GateDeps } from './ports.ts';
 import { outstandingSpaceKeys } from './state.ts';
 import {
-  MAX_ANALYSIS_ATTEMPTS,
   type GateRecord,
   type PanelActionRejection,
   type PanelActionResult,
@@ -127,7 +126,7 @@ async function load(deps: GateDeps, context: PanelContext): Promise<Loaded> {
 
   const { snapshot, record } = intake;
   const viewer = viewerContext(context.viewer, snapshot, record);
-  const outcome = decide(record, deps.verifyKeys);
+  const outcome = decide(record, deps.verifyKeys, { ...snapshot.ref, headSha: snapshot.headSha });
   const view: PanelView = {
     status: 'READY',
     headSha: snapshot.headSha,
@@ -141,7 +140,7 @@ async function load(deps: GateDeps, context: PanelContext): Promise<Loaded> {
     record,
     check: { status: outcome.status, message: outcome.message },
     outstandingSpaceKeys: record.state === 'SIGNOFF_REQUIRED' ? outstandingSpaceKeys(record) : [],
-    willRetry: record.state === 'ANALYSIS_FAILED' && record.failure.retryable && record.attempts < MAX_ANALYSIS_ATTEMPTS,
+    willRetry: record.state === 'ANALYSIS_FAILED' && record.failure.retryable,
     viewer,
   };
   return { view, ready: { snapshot, record, viewer } };
@@ -164,8 +163,9 @@ const acceptRiskPayload = z.object({
 
 const REJECTION_MESSAGES: Record<PanelActionRejection, string> = {
   AUTHOR_CANNOT_SIGN: 'The pull request author cannot sign off on their own change. You can request a risk override instead.',
-  AUTHOR_UNKNOWN: 'The pull request author is unknown, so sign-off cannot be checked against them.',
+  AUTHOR_UNKNOWN: 'The pull request author has no Atlassian account, so neither a sign-off nor an override can be checked against them. Somebody with an account has to open it.',
   NOT_ON_ROSTER: 'You are not among the people who may sign off for this space.',
+  PETITIONER_CANNOT_SIGN: 'An AI agent petitioned for this commit on your behalf, so you cannot also be the one who consents to it.',
   SPACE_NOT_REQUIRED: 'This space does not need a sign-off for this commit.',
   UNVERIFIABLE_DOWNSTREAM_OWNER:
     'The owners of this space could not be verified, so nobody can sign for it. Only a risk override can release this commit, and a risk officer must approve it.',

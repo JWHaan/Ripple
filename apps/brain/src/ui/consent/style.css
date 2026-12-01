@@ -1,6 +1,6 @@
 @import '../theme.css';
 
-/* Consent-only additions: the approval footer and the progress list. */
+/* Consent-only additions: the approval footer, the progress list and the agent petition. */
 .approve {
   display: grid;
   gap: 8px;
@@ -19,4 +19,64 @@
 
 .stale {
   border-color: var(--warn);
+}
+
+/*
+ * An agent's petition. It shares no colour, fill or shape with an approval or with Ripple's own
+ * text: dashed frame, its own hue, monospaced quotes.
+ */
+.petition {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 2px dashed var(--agent);
+  border-radius: 4px;
+}
+
+.petition h3,
+.petition h4,
+.petition .tag {
+  color: var(--agent);
+}
+
+h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* The striped edge runs along all of the agent's words, so it is in view wherever they are read. */
+.agent-words {
+  display: grid;
+  gap: 10px;
+  padding: 12px 12px 12px 26px;
+  background:
+    repeating-linear-gradient(135deg, var(--agent) 0 3px, transparent 3px 8px) left / 12px 100% no-repeat,
+    var(--surface-raised);
+}
+
+.quote {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.quote figcaption,
+.agent-end {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Clipped: stacked combining marks must not be drawn over the text around the quote. */
+.agent-text {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
 }

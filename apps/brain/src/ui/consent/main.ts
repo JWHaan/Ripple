@@ -1,14 +1,9 @@
 import { invoke, router } from '@forge/bridge';
-import type { ConsentResolverApi, ConsentView } from '../../ui-contract.ts';
-import { fact, h, shortSha } from '../dom.ts';
+import type { ConsentResolverApi, ConsentView, PetitionView } from '../../ui-contract.ts';
+import { fact, formatDate, h, shortSha, type Notice } from '../dom.ts';
 
 type Ready = Extract<ConsentView, { readonly status: 'READY' }>;
 type Signoff = Ready['signoffs'][number];
-
-interface Notice {
-  readonly tone: 'ok' | 'danger' | 'info';
-  readonly text: string;
-}
 
 /** Only Bitbucket pull request pages are opened from here. */
 const BITBUCKET_PREFIX = 'https://bitbucket.org/';
@@ -108,6 +103,8 @@ function impactCard(current: Ready): HTMLElement {
         ),
   );
 
+  if (current.petition !== null) nodes.push(petitionBlock(current.petition));
+
   nodes.push(h('h3', { text: 'Sign-off progress' }));
   nodes.push(
     current.signoffs.length === 0
@@ -126,6 +123,30 @@ function pullRequestBlock(current: Ready): HTMLElement {
   // Anything that is not a Bitbucket page is shown as text only, never as a link.
   const heading = url.startsWith(BITBUCKET_PREFIX) ? link : h('span', { text: title });
   return h('div', { className: 'subsection' }, [h('p', { className: 'hint', text: 'Pull request' }), heading]);
+}
+
+/**
+ * What an agent asked, kept apart from everything Ripple says. The agent's words appear only inside
+ * quotes with a notice before and after them, so that text written to look like this card ("Signed
+ * by ...") still reads as a quote. Nothing in the block can be clicked.
+ */
+function petitionBlock(petition: PetitionView): HTMLElement {
+  const said: Node[] = [h('h4', { attrs: { id: 'agent-words' }, text: 'What the agent says (not verified by Ripple)' }), quote('Justification', petition.justification)];
+  if (petition.migrationStrategy !== null) said.push(quote('Migration strategy', petition.migrationStrategy));
+  // Text, never a link: an address chosen by an agent must not be one click away from an approver.
+  if (petition.evidenceUrl !== null) said.push(quote('Test evidence URL, not opened or checked by Ripple', petition.evidenceUrl));
+  said.push(h('p', { className: 'agent-end', text: 'End of what the agent says' }));
+
+  return h('section', { className: 'petition', attrs: { 'aria-labelledby': 'petition' } }, [
+    h('div', { className: 'row' }, [h('h3', { attrs: { id: 'petition' }, text: 'AI agent petition' }), h('span', { className: 'tag', text: 'Request, not an approval' })]),
+    h('p', { className: 'hint', text: 'Software asked for this review. It signed nothing, and it does not count towards the sign-offs below.' }),
+    h('dl', { className: 'facts' }, [fact('Agent', petition.agent), fact('Acting for', petition.onBehalfOf), fact('Petitioned', formatDate(petition.petitionedAt))]),
+    h('div', { className: 'agent-words', attrs: { role: 'group', 'aria-labelledby': 'agent-words' } }, said),
+  ]);
+}
+
+function quote(label: string, text: string): HTMLElement {
+  return h('figure', { className: 'quote' }, [h('figcaption', { text: label }), h('blockquote', { className: 'agent-text', text })]);
 }
 
 function signoffLine(progress: Signoff): HTMLElement {

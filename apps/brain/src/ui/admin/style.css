@@ -1,6 +1,6 @@
 @import '../theme.css';
 
-/* Admin-only additions: the pairing code block and the danger zone. */
+/* Admin-only additions: what is shown once, the settings forms, the agent tokens. */
 .issued {
   display: grid;
   gap: 8px;
@@ -18,4 +18,27 @@
 .settings .actions {
   display: flex;
   justify-content: flex-end;
+}
+
+.list .token {
+  gap: 10px;
+}
+
+.tag[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.tag[data-tone='muted'] {
+  color: var(--muted);
+}
+
+.tag[data-tone='danger'] {
+  color: var(--danger);
+}
+
+.confirm {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }

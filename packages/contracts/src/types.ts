@@ -124,6 +124,8 @@ export interface ServiceDeclaration {
   readonly downstream: readonly SpaceKey[];
   /** How many different people must sign for a space. Absent = 1. */
   readonly approvals?: Readonly<Record<string, number>> | undefined;
+  /** Files that made each space affected, for display. Bounded: may list fewer than all. */
+  readonly touched?: Readonly<Record<string, readonly string[]>> | undefined;
   readonly configPath: string;
   /**
    * Which commit the declaration was read from. The destination branch is preferred so a
@@ -273,6 +275,9 @@ export const GATE_ROUTES = {
   decision: '/v1/decision',
   status: '/v1/status',
   ping: '/v1/ping',
+  owner: '/v1/owner',
+  inspect: '/v1/inspect',
+  simulate: '/v1/simulate',
   unpair: '/v1/unpair',
 } as const;
 
@@ -362,6 +367,8 @@ export type DecisionRejection =
   /** The author is not known, so author exclusion cannot be enforced. Fails closed. */
   | 'AUTHOR_UNKNOWN'
   | 'NOT_ON_ROSTER'
+  /** An agent petitioned for this commit on this person's behalf; they cannot also be the consent. */
+  | 'PETITIONER_CANNOT_SIGN'
   | 'SPACE_NOT_REQUIRED'
   /** Ownership of the space could not be verified, so nobody can sign for it. */
   | 'UNVERIFIABLE_DOWNSTREAM_OWNER'
@@ -503,9 +510,85 @@ export interface StatusResponse {
   readonly key: AnalysisKey;
   /** false = a newer commit has replaced this one. */
   readonly current: boolean;
+  /** The head Gate knows. Lets a consent card that shows an old commit move on by itself. */
+  readonly head?: CommitSha | undefined;
   readonly state: string;
   readonly signed: readonly { readonly spaceKey: SpaceKey; readonly signer: RosterMember }[];
 }
+
+// ---------------------------------------------------------------------------
+// Agent tools: what Brain asks Gate on an agent's behalf. Both are read-only for decisions.
+// ---------------------------------------------------------------------------
+
+/**
+ * Brain -> Gate: POST /v1/owner. Asked first, and alone: until it is known who may know about a
+ * repository, nothing else is done with it that could take longer, fail, or otherwise tell it apart.
+ */
+export interface OwnerRequest {
+  readonly v: ContractVersion;
+  readonly workspace: string;
+  readonly repoSlug: string;
+}
+export type OwnerResponse =
+  | { readonly v: ContractVersion; readonly outcome: 'NOT_FOUND' | 'UNAVAILABLE' }
+  | ({ readonly v: ContractVersion; readonly outcome: 'FOUND' } & RepositoryOwner);
+
+/** Brain -> Gate: POST /v1/inspect. The pull request is named by slugs, as an agent knows it. */
+export interface InspectRequest {
+  readonly v: ContractVersion;
+  readonly workspace: string;
+  readonly repoSlug: string;
+  readonly prId: number;
+}
+/** What decides who may know about a repository. Read from the main branch, which a pull request cannot choose. */
+export interface RepositoryOwner {
+  readonly fullName: string;
+  /** Jira space of the service the repository is; null when none is declared, or that could not be read. */
+  readonly serviceSpace: SpaceKey | null;
+}
+export type InspectResponse =
+  | { readonly v: ContractVersion; readonly outcome: 'NOT_FOUND' }
+  | ({ readonly v: ContractVersion; readonly outcome: 'NOT_OPEN' } & RepositoryOwner)
+  | { readonly v: ContractVersion; readonly outcome: 'UNAVAILABLE'; readonly message: string }
+  | (RepositoryOwner & {
+      readonly v: ContractVersion;
+      readonly outcome: 'FOUND';
+      /** The live head, read from Bitbucket for this request. */
+      readonly key: AnalysisKey;
+      /** The downstream spaces the main branch declares. The verdict may name others, chosen by whoever wrote the change. */
+      readonly mainSpaces: readonly SpaceKey[];
+      /** A gate state, RETARGETED, or NOT_EVALUATED for a head without a record. */
+      readonly state: string;
+      /** What the merge check answers for the record as it stands. */
+      readonly check: { readonly status: 'PASSED' | 'FAILED' | 'INELIGIBLE'; readonly message: string };
+      /** false = a stored decision no longer matches its attestation. */
+      readonly intact: boolean;
+      readonly verdict: CompleteVerdict | null;
+      readonly signed: readonly { readonly spaceKey: SpaceKey; readonly signer: RosterMember }[];
+    });
+
+/** Brain -> Gate: POST /v1/simulate. Stores nothing. */
+export interface SimulateRequest {
+  readonly v: ContractVersion;
+  readonly workspace: string;
+  readonly repoSlug: string;
+  readonly diff: string;
+}
+export type SimulateResponse =
+  | { readonly v: ContractVersion; readonly outcome: 'NOT_FOUND' | 'NOT_A_DIFF' }
+  | { readonly v: ContractVersion; readonly outcome: 'UNAVAILABLE'; readonly message: string }
+  | (RepositoryOwner & {
+      readonly v: ContractVersion;
+      readonly outcome: 'SIMULATED';
+      /**
+       * INVALID blocks until ripple.yml is repaired. ABSENT blocks nothing. PROPOSED: there is none on
+       * the main branch, and the diff adds the one that would be used. REMOVED: there is none on the
+       * main branch any more, the branch may still carry it, and something in the diff would call for it.
+       */
+      readonly declaration: 'VALID' | 'INVALID' | 'ABSENT' | 'PROPOSED' | 'REMOVED';
+      readonly rules: readonly string[];
+      readonly affected: readonly { readonly spaceKey: SpaceKey; readonly approvals: number }[];
+    });
 
 // ---------------------------------------------------------------------------
 // Errors

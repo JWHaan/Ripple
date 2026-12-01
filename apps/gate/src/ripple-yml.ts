@@ -28,7 +28,7 @@ import {
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { compileGlob, MAX_GLOB_CHARS, MAX_GLOBS_PER_SPACE, type CompiledGlob } from './glob.ts';
-import type { BitbucketError, BitbucketPort } from './ports.ts';
+import type { BitbucketError, BitbucketPort, RepoRef } from './ports.ts';
 import type { PullRequestSnapshot } from './types.ts';
 
 const MAX_CONFIG_CHARS = 20_000;
@@ -131,9 +131,28 @@ export type DeclarationError =
   /** A declaration exists but is unusable. Fails closed: never treated as "no declaration". */
   | { readonly kind: 'INVALID'; readonly message: string };
 
-export interface DeclaredService extends ParsedDeclaration {
+export interface FiledDeclaration extends ParsedDeclaration {
   readonly configPath: string;
+}
+
+export interface DeclaredService extends FiledDeclaration {
   readonly configSource: 'DESTINATION_BRANCH' | 'PR_HEAD';
+}
+
+/** The declaration at exactly one commit; `null` = there is none. */
+export async function readDeclaration(
+  bitbucket: BitbucketPort,
+  repo: RepoRef,
+  commit: string,
+): Promise<Result<FiledDeclaration | null, DeclarationError>> {
+  for (const configPath of RIPPLE_CONFIG_PATHS) {
+    const file = await bitbucket.getFile(repo, commit, configPath);
+    if (!file.ok) return err({ kind: 'BITBUCKET', error: file.error });
+    if (file.value === null) continue;
+    const parsed = parseRippleYml(file.value);
+    return parsed.ok ? ok({ ...parsed.value, configPath }) : err({ kind: 'INVALID', message: parsed.error });
+  }
+  return ok(null);
 }
 
 /** `null` = the repository declares no service at either commit. */
@@ -148,15 +167,14 @@ export async function resolveServiceDeclaration(
     { commit: snapshot.headSha, configSource: 'PR_HEAD' as const },
   ];
   for (const { commit, configSource } of commits) {
-    for (const configPath of RIPPLE_CONFIG_PATHS) {
-      const file = await bitbucket.getFile(snapshot.ref, commit, configPath);
-      if (!file.ok) return err({ kind: 'BITBUCKET', error: file.error });
-      if (file.value === null) continue;
-      const parsed = parseRippleYml(file.value);
-      if (!parsed.ok && allowRepair && configSource === 'DESTINATION_BRANCH') break;
-      if (!parsed.ok) return err({ kind: 'INVALID', message: `${parsed.error} (${configSource.toLowerCase()})` });
-      return ok({ ...parsed.value, configPath, configSource });
+    const declared = await readDeclaration(bitbucket, snapshot.ref, commit);
+    if (declared.ok) {
+      if (declared.value !== null) return ok({ ...declared.value, configSource });
+      continue;
     }
+    if (declared.error.kind === 'BITBUCKET') return declared;
+    if (allowRepair && configSource === 'DESTINATION_BRANCH') continue;
+    return err({ kind: 'INVALID', message: `${declared.error.message} (${configSource.toLowerCase()})` });
   }
   return ok(null);
 }

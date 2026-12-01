@@ -1,13 +1,9 @@
 import { invoke } from '@forge/bridge';
 import type { AdminResolverApi, AdminSettings, AdminView } from '../../ui-contract.ts';
-import { fact, formatDate, h } from '../dom.ts';
+import { button, copyRow, fact, field, formatDate, h, type Notice } from '../dom.ts';
+import { agentAccessCard, loadAgentAccess, type AgentHost } from './agents.ts';
 
 type Pairing = Extract<AdminView, { readonly status: 'READY' }>['pairing'];
-
-interface Notice {
-  readonly tone: 'ok' | 'danger' | 'info';
-  readonly text: string;
-}
 
 /** The pairing code as shown once, with its expiry. Held only until it expires or the page closes. */
 interface Issued {
@@ -64,22 +60,34 @@ const settingsFrom = (current: Draft): AdminSettings => ({
     .filter((line) => line !== ''),
 });
 
-function button(label: string, onClick: () => void, className: string, disabled: boolean): HTMLButtonElement {
-  const node = h('button', { className, text: label, attrs: { type: 'button' } });
-  node.disabled = disabled;
-  node.addEventListener('click', onClick);
-  return node;
-}
+/** What the agent section may do to the page around it. */
+const agentHost: AgentHost = {
+  isBusy: () => busy,
+  render: () => render(),
+  notify: (next) => {
+    notice = next;
+    render();
+  },
+  copy: (text, what) => void copy(text, what),
+  run: async (progress, task) => {
+    busy = true;
+    notice = { tone: 'info', text: progress };
+    render();
+    notice = await task();
+    busy = false;
+    render();
+  },
+};
 
 function render(): void {
   const children: Node[] = [
     h('h1', { text: 'Ripple admin' }),
-    h('p', { className: 'lede', text: 'Pair this Jira site with a Ripple Gate workspace, and set how risk overrides are approved.' }),
+    h('p', { className: 'lede', text: 'Pair this Jira site with a Ripple Gate workspace, set how risk overrides are approved, and decide which AI agents may ask Ripple for help.' }),
   ];
   if (view === null) {
     children.push(h('p', { className: 'lede', text: 'Loading Ripple admin…', attrs: { role: 'status' } }));
   } else if (view.status === 'READY') {
-    children.push(pairingCard(view.pairing), settingsCard());
+    children.push(pairingCard(view.pairing), settingsCard(), agentAccessCard(agentHost, view.pairing.status === 'ACTIVE'));
   } else if (view.status === 'FORBIDDEN') {
     children.push(h('section', { className: 'card' }, [h('h2', { text: 'Not available' }), h('p', { text: view.message })]));
   } else {
@@ -121,11 +129,9 @@ function codeSection(pairing: Pairing): HTMLElement {
 }
 
 function issuedBlock(current: Issued): HTMLElement {
-  const field = h('input', { attrs: { id: 'connection', type: 'text', readonly: '', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'countdown' } });
-  field.value = current.connection;
   return h('div', { className: 'issued' }, [
     h('label', { attrs: { for: 'connection' }, text: 'Connection string (shown once)' }),
-    h('div', { className: 'row' }, [field, button('Copy', () => void copy(current.connection), 'secondary', false)]),
+    copyRow('connection', current.connection, 'connection string', 'countdown', (text, what) => void copy(text, what)),
     h('p', { className: 'hint', attrs: { id: 'countdown' }, text: countdownLabel(remainingMs(current.expiresAt)) }),
   ]);
 }
@@ -204,10 +210,6 @@ function settingsCard(): HTMLElement {
   return h('section', { className: 'card' }, [h('h2', { text: 'Override settings' }), form]);
 }
 
-function field(id: string, label: string, hint: string, control: HTMLElement): HTMLElement {
-  return h('div', { className: 'field' }, [h('label', { attrs: { for: id }, text: label }), control, h('p', { className: 'hint', attrs: { id: `${id}-hint` }, text: hint })]);
-}
-
 function remainingMs(expiresAt: string): number {
   return Date.parse(expiresAt) - Date.now();
 }
@@ -252,7 +254,8 @@ async function load(): Promise<void> {
   busy = true;
   render();
   try {
-    const next = await call('getAdmin', {});
+    // Both before the first full render: a later one would take the focus from a field in use.
+    const [next] = await Promise.all([call('getAdmin', {}), loadAgentAccess()]);
     view = next;
     if (next.status === 'READY') draft = draftOf(next.settings);
   } catch {
@@ -284,12 +287,12 @@ async function generate(): Promise<void> {
   }
 }
 
-async function copy(text: string): Promise<void> {
+async function copy(text: string, what: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
-    notice = { tone: 'ok', text: 'Connection string copied.' };
+    notice = { tone: 'ok', text: `Copied the ${what}.` };
   } catch {
-    notice = { tone: 'danger', text: 'Copy was blocked. Select the connection string and copy it by hand.' };
+    notice = { tone: 'danger', text: `Copy was blocked. Select the ${what} and copy it by hand.` };
   }
   render();
 }

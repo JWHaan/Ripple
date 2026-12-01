@@ -7,6 +7,7 @@ import { err, errorMessage, ok, type AccountId, type Result } from '@ripple/cont
 import { phaseOf } from '../pairing.ts';
 import type { BrainDeps, JobQueue } from '../ports.ts';
 import { ANALYSIS_QUEUE } from '../types.ts';
+import { issueComments } from './comments.ts';
 import { gateClient } from './gate-client.ts';
 import { jiraSpaces } from './jira-spaces.ts';
 import { narrativeModel } from './llm.ts';
@@ -38,8 +39,9 @@ export function cloudIdFromContext(context: unknown): string | null {
 }
 
 /**
- * @param actAs the pull request author, impersonated for Teamwork Graph reads. Only the consumer
- *              knows it; web triggers pass null and never touch the graph.
+ * @param actAs the person impersonated for Teamwork Graph reads: the pull request author in the
+ *              consumer, the person an agent acts for in the agent tools. Web triggers that serve
+ *              Gate pass null and never touch the graph.
  */
 export async function loadBrainDeps(context: unknown, actAs: AccountId | null): Promise<Result<BrainDeps, ConfigError>> {
   try {
@@ -55,6 +57,7 @@ export async function loadBrainDeps(context: unknown, actAs: AccountId | null): 
       gate: gateClient(record),
       tickets: riskTickets(store),
       consentTasks,
+      comments: issueComments,
       pairing: phaseOf(record),
       verifyKeys: record === null ? [] : [record.key],
       signingKey: record?.key ?? null,

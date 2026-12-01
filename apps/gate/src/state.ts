@@ -194,7 +194,8 @@ export function applyRisk(record: GateRecord, decision: RiskDecision): RiskEffec
     record: {
       ...record,
       state: 'RISK_ACCEPTED',
-      signoffs: record.signoffs,
+      // They are read from their slots. Kept here too, they could make the record too large to store.
+      signoffs: [],
       updatedAt: decision.decidedAt,
       exception: {
         acceptedBy: decision.acceptedBy,

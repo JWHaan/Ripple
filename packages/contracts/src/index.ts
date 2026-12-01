@@ -6,3 +6,4 @@ export * from './schemas.ts';
 export * from './webtrigger.ts';
 export * from './attest.ts';
 export * from './pairing.ts';
+export * from './mcp.ts';

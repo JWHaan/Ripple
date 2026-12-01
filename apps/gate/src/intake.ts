@@ -22,20 +22,24 @@ import {
   type DiffSummary,
   type PrRef,
   type ServiceDeclaration,
-  type SurfaceFinding,
+  type IsoTimestamp,
 } from '@ripple/contracts';
-import { globMatches } from './glob.ts';
-import { detectFindings, parseUnifiedDiff, RIPPLE_CONFIG_RULE, sortFindings, summaryOf, UNREAD_DIFF_RULE, type FileChange } from './noise-gate.ts';
+import { impactOf, readDiff } from './impact.ts';
+import { RIPPLE_CONFIG_RULE, summaryOf } from './noise-gate.ts';
 import type { BitbucketError, GateDeps } from './ports.ts';
-import { resolveServiceDeclaration, type DownstreamRule } from './ripple-yml.ts';
+import { resolveServiceDeclaration } from './ripple-yml.ts';
 import { sealAudit, type UnsealedAuditEvent } from './seals.ts';
-import { EMPTY_DIFF, applyVerdict, failed, invalidatedBy, noRippleConfig, noSensitiveSurface, pending } from './state.ts';
+import { EMPTY_DIFF, applyVerdict, awaitsVerdict, failed, hasVerdict, invalidatedBy, noRippleConfig, noSensitiveSurface, pending } from './state.ts';
 import {
   MAX_ANALYSIS_ATTEMPTS,
   PENDING_STALE_MS,
+  SLOW_RETRY_MS,
   type AnalysisPendingRecord,
   type GateRecord,
   type PullRequestSnapshot,
+  type PrPointer,
+  type RiskExceptionRecord,
+  type SignoffRecord,
 } from './types.ts';
 
 /** Log prefix matching Brain's `PR <id> @ <sha>` so the two apps' lines can be read together. */
@@ -43,16 +47,12 @@ export function logLabel(key: AnalysisKey): string {
   return `PR ${key.prId} @ ${key.headSha}`;
 }
 
-/** Rule id of the finding a touched declared path adds. */
-export const DECLARED_PATH_RULE = 'R1.declared-path';
-
 /** Another caller (hook or merge check) won the dispatch claim and owns the Brain request. */
 interface AlreadyDispatched {
   readonly alreadyDispatched: AnalysisPendingRecord;
 }
 
-/** Diffs larger than this are classified on their first N characters and marked truncated. */
-export const MAX_DIFF_CHARS = 2_000_000;
+export { MAX_DIFF_CHARS } from './impact.ts';
 
 export type IntakeOutcome =
   | { readonly kind: 'EVALUATED'; readonly snapshot: PullRequestSnapshot; readonly record: GateRecord }
@@ -68,19 +68,39 @@ export type IntakeOutcome =
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type AuditInput = DistributiveOmit<UnsealedAuditEvent, 'id' | 'pr' | 'headSha' | 'at'>;
 
-/** Writes one sealed audit event, keyed to the paired key. */
-export async function appendAudit(deps: GateDeps, key: AnalysisKey, event: AuditInput): Promise<void> {
+/**
+ * Writes one sealed audit event, keyed to the paired key. `as` fixes its identity: an event that
+ * records a stored decision can then be written again, by whoever next meets the decision, without
+ * there being two.
+ */
+export async function appendAudit(deps: GateDeps, key: AnalysisKey, event: AuditInput, as: { readonly id: string; readonly at: IsoTimestamp } = { id: deps.newId(), at: isoNow(deps.now()) }): Promise<void> {
   const { headSha, ...pr } = key;
-  const unsealed = { ...event, id: deps.newId(), pr, headSha, at: isoNow(deps.now()) } as UnsealedAuditEvent;
+  const unsealed = { ...event, ...as, pr, headSha } as UnsealedAuditEvent;
   await deps.store.appendAudit(sealAudit(unsealed, deps.signingKey));
+}
+
+/**
+ * Puts a decision that counts on record, under an identity of its own, so that repeating it repairs a
+ * log that lacks it and changes one that has it in nothing.
+ */
+export const auditSignoff = (deps: GateDeps, key: AnalysisKey, signoff: SignoffRecord): Promise<void> =>
+  appendAudit(deps, key, { type: 'SIGNOFF_RECORDED', signoff }, { id: signoff.attestation.mac, at: signoff.signedAt });
+export const auditException = (deps: GateDeps, key: AnalysisKey, exception: RiskExceptionRecord): Promise<void> =>
+  appendAudit(deps, key, { type: 'RISK_ACCEPTED', exception }, { id: exception.attestation.mac, at: exception.acceptedAt });
+
+/** Every decision this commit stands on. */
+export async function auditDecisions(deps: GateDeps, record: GateRecord): Promise<void> {
+  if (!hasVerdict(record)) return;
+  await Promise.all(record.signoffs.map((signoff) => auditSignoff(deps, record.key, signoff)));
+  if (record.state === 'RISK_ACCEPTED') await auditException(deps, record.key, record.exception);
 }
 
 function needsDispatch(record: GateRecord, now: Date): boolean {
   if (record.state === 'ANALYSIS_PENDING') {
-    return record.attempts < MAX_ANALYSIS_ATTEMPTS && now.getTime() - Date.parse(record.requestedAt) > PENDING_STALE_MS;
+    return now.getTime() - Date.parse(record.requestedAt) > (record.attempts < MAX_ANALYSIS_ATTEMPTS ? PENDING_STALE_MS : SLOW_RETRY_MS);
   }
   if (record.state === 'ANALYSIS_FAILED') {
-    return record.failure.retryable && record.attempts < MAX_ANALYSIS_ATTEMPTS;
+    return record.failure.retryable && (record.attempts < MAX_ANALYSIS_ATTEMPTS || now.getTime() - Date.parse(record.failure.failedAt) > SLOW_RETRY_MS);
   }
   return false;
 }
@@ -93,60 +113,9 @@ function brainFailure(error: CallError): { code: 'BRAIN_UNREACHABLE' | 'BRAIN_RE
   return { code: 'BRAIN_UNREACHABLE', message: error.message, retryable: true };
 }
 
-/** Both old and new names of every changed file: a rename is judged by both, and so is a docs or comment-only change. */
-export function touchedPaths(files: readonly FileChange[]): string[] {
-  const paths = new Set<string>();
-  for (const file of files) {
-    if (file.path !== '') paths.add(file.path);
-    if (file.previousPath !== undefined && file.previousPath !== '') paths.add(file.previousPath);
-  }
-  return [...paths];
-}
-
-/** One R1 finding per file that touches a declared path of any space that declares paths. */
-export function declaredPathFindings(files: readonly FileChange[], rules: readonly DownstreamRule[]): SurfaceFinding[] {
-  const scoped = rules.flatMap((rule) => (rule.paths === null ? [] : [{ rule, globs: rule.paths }]));
-  const findings: SurfaceFinding[] = [];
-  for (const file of files) {
-    const names = new Set<string>();
-    const paths = [file.path, file.previousPath].filter((path): path is string => path !== undefined && path !== '');
-    for (const { rule, globs } of scoped) {
-      if (globs.some((glob) => paths.some((path) => globMatches(glob, path)))) names.add(rule.spaceKey);
-    }
-    if (names.size === 0) continue;
-    const moved = file.previousPath !== undefined && file.previousPath !== file.path ? `${file.previousPath} → ` : '';
-    findings.push({
-      ruleId: DECLARED_PATH_RULE,
-      kind: 'DECLARED_PATH',
-      method: 'PATH_PATTERN',
-      severity: 'HIGH',
-      filePath: file.path,
-      statement: `Declared path changed: ${moved}${file.path} is in the scope of ${[...names].join(', ')}`,
-      excerpt: '',
-      breaking: null,
-    });
-  }
-  return findings;
-}
-
-/**
- * Which declared spaces this change reaches. `everything` (an unread diff, a ripple.yml edit,
- * or a truncated summary) reaches all of them. Otherwise a space without paths is reached by any
- * built-in finding, and a space with paths by any touched path that matches.
- */
-export function affectedRules(rules: readonly DownstreamRule[], files: readonly FileChange[], sensitive: boolean, everything: boolean): DownstreamRule[] {
-  if (everything) return [...rules];
-  const touched = touchedPaths(files);
-  return rules.filter((rule) => {
-    const globs = rule.paths;
-    if (globs === null) return sensitive;
-    return touched.some((path) => globs.some((glob) => globMatches(glob, path)));
-  });
-}
-
-async function supersedeIfHeadMoved(deps: GateDeps, key: AnalysisKey): Promise<void> {
+/** `pointer` is the one the caller's decision was based on: a newer one may be newer knowledge, and stays. */
+async function supersedeIfHeadMoved(deps: GateDeps, key: AnalysisKey, pointer: PrPointer | null): Promise<void> {
   const { headSha, ...pr } = key;
-  const pointer = await deps.store.getPointer(pr);
   if (pointer?.headSha === headSha) return;
   if (pointer !== null) {
     const old = await deps.store.getRecord({ ...pr, headSha: pointer.headSha });
@@ -174,9 +143,8 @@ async function analyse(
   const diffText = await deps.bitbucket.getDiff(snapshot);
   if (!diffText.ok) return fail(EMPTY_DIFF, diffText.error);
 
-  const oversized = diffText.value.length > MAX_DIFF_CHARS;
-  const files = parseUnifiedDiff(oversized ? diffText.value.slice(0, MAX_DIFF_CHARS) : diffText.value);
-  const builtin = detectFindings(files, oversized);
+  const reading = readDiff(diffText.value);
+  const { files, builtin, truncated: oversized } = reading;
 
   // The declaration is read for every head. A PR that only touches ripple.yml may repair a broken one.
   const allowRepair = builtin.length > 0 && builtin.every((finding) => finding.ruleId === RIPPLE_CONFIG_RULE);
@@ -194,8 +162,7 @@ async function analyse(
   }
   const service = declared.value;
 
-  const findings = sortFindings([...builtin, ...declaredPathFindings(files, service.rules)]);
-  const diff = summaryOf(files, findings, oversized);
+  const { findings, diff, affected, touched } = impactOf(reading, service.rules);
   await appendAudit(deps, key, { type: 'CLASSIFIED', sensitive: findings.length > 0, findingCount: findings.length });
   const hits = [...new Set(findings.map((finding) => `${finding.ruleId} (${finding.filePath})`))];
   console.log(
@@ -207,15 +174,13 @@ async function analyse(
   // Blast radius is zero by construction: nothing sensitive was touched.
   if (findings.length === 0) return noSensitiveSurface(key, at());
 
-  // Computed from the complete findings, never from the capped list, so the cap cannot change who is affected.
-  const everything = diff.truncated || findings.some((finding) => finding.ruleId === RIPPLE_CONFIG_RULE || finding.ruleId === UNREAD_DIFF_RULE);
-  const affected = affectedRules(service.rules, files, builtin.length > 0, everything);
   const approvals = Object.fromEntries(affected.filter((rule) => rule.approvals > 1).map((rule) => [rule.spaceKey, rule.approvals]));
   const declaration: ServiceDeclaration = {
     id: service.id,
     spaceKey: service.spaceKey,
     downstream: affected.map((rule) => rule.spaceKey),
     ...(Object.keys(approvals).length > 0 ? { approvals } : {}),
+    ...(Object.keys(touched).length > 0 ? { touched } : {}),
     configPath: service.configPath,
     configSource: service.configSource,
   };
@@ -245,6 +210,10 @@ async function analyse(
     return { alreadyDispatched: waiting };
   }
 
+  // All that reading took a while: a verdict may have arrived, and people signed. That stands.
+  const meanwhile = await deps.store.getRecord(key);
+  if (meanwhile !== null && !awaitsVerdict(meanwhile)) return { alreadyDispatched: waiting };
+
   // Persist PENDING before the call so a verdict push that races the response finds a record.
   await deps.store.putRecord(waiting);
   await appendAudit(deps, key, { type: 'ANALYSIS_REQUESTED', attempt });
@@ -266,7 +235,10 @@ async function analyse(
   return decided;
 }
 
-export async function evaluateHead(deps: GateDeps, pr: PrRef): Promise<IntakeOutcome> {
+export const retargetedMessage = (bound: string, target: string): string =>
+  `This commit was analysed for merging into ${bound}, but the pull request now targets ${target}. Push a new commit to analyse it again.`;
+
+export async function evaluateHead(deps: GateDeps, pr: PrRef, again = false): Promise<IntakeOutcome> {
   if (deps.pairingStatus !== 'ACTIVE') {
     return { kind: 'NOT_PAIRED', message: 'Ripple is not fully paired with Jira yet. Finish pairing in Ripple\'s Bitbucket settings, then run this check again.' };
   }
@@ -280,15 +252,22 @@ export async function evaluateHead(deps: GateDeps, pr: PrRef): Promise<IntakeOut
   if (snapshot.state !== 'OPEN') return { kind: 'NOT_OPEN', snapshot };
 
   const key: AnalysisKey = { ...snapshot.ref, headSha: snapshot.headSha };
-  await supersedeIfHeadMoved(deps, key);
+  const pointer = await deps.store.getPointer(snapshot.ref);
+  if (pointer !== null && pointer.headSha !== key.headSha && !again) {
+    // Either a push, or this read is older than one somebody else has already seen. Looking again
+    // keeps a slow caller from pointing the pull request back at a commit it has left.
+    const latest = await deps.bitbucket.getPullRequest(pr);
+    if (!latest.ok) return { kind: 'BITBUCKET_UNAVAILABLE', error: latest.error };
+    if (latest.value.headSha !== key.headSha) return evaluateHead(deps, pr, true);
+  }
+  await supersedeIfHeadMoved(deps, key, pointer);
 
   // Diff and declaration both depend on the destination, so a decision never carries over to
   // another branch. Brain caches by head too: only a new commit gets a fresh analysis.
   const target = snapshot.descriptor.destinationBranch;
   const bound = await deps.store.bindDestination(key, target);
   if (bound !== target) {
-    const message = `This commit was analysed for merging into ${bound}, but the pull request now targets ${target}. Push a new commit to analyse it again.`;
-    return { kind: 'RETARGETED', snapshot, message };
+    return { kind: 'RETARGETED', snapshot, message: retargetedMessage(bound, target) };
   }
 
   const existing = await deps.store.getRecord(key);
@@ -305,9 +284,10 @@ export async function evaluateHead(deps: GateDeps, pr: PrRef): Promise<IntakeOut
   }
   const record = analysed;
 
-  // A verdict push may have landed while we were waiting on Brain; never overwrite a decision.
+  // A verdict push may have landed while we were waiting on Brain, even if Brain's answer then got
+  // lost. Whatever this call came to: never overwrite a decision.
   const latest = await deps.store.getRecord(key);
-  if (latest !== null && latest.state !== 'ANALYSIS_PENDING' && latest.state !== 'ANALYSIS_FAILED' && record.state === 'ANALYSIS_PENDING') {
+  if (latest !== null && !awaitsVerdict(latest)) {
     return { kind: 'EVALUATED', snapshot, record: latest };
   }
   await deps.store.putRecord(record);

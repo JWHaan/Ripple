@@ -2,6 +2,7 @@
 import {
   analysisKeyString,
   err,
+  isoNow,
   ok,
   parseAccountId,
   parseJiraIssueKey,
@@ -11,10 +12,15 @@ import {
   parseWorkspaceUuid,
   sealOf,
   type AccountId,
+  type CommitSha,
+  type PrRef,
   type AnalysisKey,
   type CallError,
   type Decision,
   type DecisionPushResponse,
+  type InspectRequest,
+  type InspectResponse,
+  type IsoTimestamp,
   type JiraIssueKey,
   type PairProofRequest,
   type PairProofResponse,
@@ -22,6 +28,10 @@ import {
   type Result,
   type RosterMember,
   type SigningKey,
+  type OwnerRequest,
+  type OwnerResponse,
+  type SimulateRequest,
+  type SimulateResponse,
   type SpaceKey,
   type StatusRequest,
   type StatusResponse,
@@ -30,8 +40,10 @@ import {
   type Verdict,
   type VerdictPushResponse,
   type WorkspaceUuid,
+  prKeyString,
 } from '@ripple/contracts';
 import { phaseOf } from '../pairing.ts';
+import { namesPetition } from '../mcp/petition.ts';
 import type {
   BrainDeps,
   BrainStore,
@@ -39,6 +51,7 @@ import type {
   DirectoryError,
   GateClient,
   GraphError,
+  IssueComments,
   IssueTracker,
   JiraSpace,
   JobQueue,
@@ -49,7 +62,23 @@ import type {
   TeamGraph,
   TicketError,
 } from '../ports.ts';
-import { DEFAULT_SETTINGS, type AnalysisRecord, type BrainAuditEvent, type ConsentRecord, type ConsentTaskRecord, type JiraCreateIssueRequest, type PairingOffer, type PairingRecord, type RiskExceptionRecord } from '../types.ts';
+import {
+  BRAIN_STORAGE,
+  DEFAULT_SETTINGS,
+  MAX_PETITIONS_PER_PR,
+  type AdfDocument,
+  type AnalysisRecord,
+  type BrainAuditEvent,
+  type ConsentRecord,
+  type ConsentTaskRecord,
+  type FinishedAnalysis,
+  type JiraCreateIssueRequest,
+  type PairingOffer,
+  type PairingRecord,
+  type PetitionRecord,
+  type RiskExceptionRecord,
+  type RosterEstimate,
+} from '../types.ts';
 import type { AdminSettings } from '../ui-contract.ts';
 
 function must<T>(value: T | null): T {
@@ -95,6 +124,7 @@ export class MemoryGraph implements TeamGraph {
 }
 
 export class MemoryBrainStore implements BrainStore {
+  readonly finished = new Map<string, FinishedAnalysis>();
   readonly analyses = new Map<string, AnalysisRecord>();
   readonly exceptions = new Map<string, RiskExceptionRecord>();
   readonly risks = new Map<JiraIssueKey, RiskExceptionRecord>();
@@ -105,10 +135,25 @@ export class MemoryBrainStore implements BrainStore {
   pairingRecord: PairingRecord | null = null;
   offer: PairingOffer | null = null;
   readonly claims = new Set<string>();
+  readonly claimTimes = new Map<string, IsoTimestamp>();
+  /** Replaced by the harness, so claims carry the test's time. */
+  clock: { readonly now: Date } = { now: new Date('2026-11-26T10:00:00.000Z') };
   readonly audit: BrainAuditEvent[] = [];
+  readonly petitions = new Map<string, PetitionRecord>();
+  readonly sponsors = new Map<string, AccountId[]>();
+  readonly rosterEstimates = new Map<SpaceKey, RosterEstimate>();
+  /** Every state a petition was ever written in, for tests that assert nothing was. */
+  readonly petitionWrites: PetitionRecord[] = [];
+  /** Non-null = writes of index entries and estimates throw, as Forge storage does when it is down. */
+  indexFailure: string | null = null;
 
   async getAnalysis(key: AnalysisKey): Promise<AnalysisRecord | null> {
-    return this.analyses.get(analysisKeyString(key)) ?? null;
+    return this.finished.get(analysisKeyString(key)) ?? this.analyses.get(analysisKeyString(key)) ?? null;
+  }
+  async finishAnalysis(record: FinishedAnalysis): Promise<FinishedAnalysis> {
+    const key = analysisKeyString(record.key);
+    this.finished.set(key, this.finished.get(key) ?? record);
+    return this.finished.get(key) ?? record;
   }
   async putAnalysis(record: AnalysisRecord): Promise<void> {
     this.analyses.set(analysisKeyString(record.key), record);
@@ -128,8 +173,10 @@ export class MemoryBrainStore implements BrainStore {
   async getConsentTask(prKey: string, spaceKey: SpaceKey): Promise<ConsentTaskRecord | null> {
     return this.consentTasks.get(`${prKey}:${spaceKey}`) ?? null;
   }
-  async putConsentTask(record: ConsentTaskRecord): Promise<void> {
-    this.consentTasks.set(`${record.prKey}:${record.spaceKey}`, record);
+  async claimConsentTask(record: ConsentTaskRecord): Promise<ConsentTaskRecord> {
+    const key = `${record.prKey}:${record.spaceKey}`;
+    this.consentTasks.set(key, this.consentTasks.get(key) ?? record);
+    return this.consentTasks.get(key) ?? record;
   }
   async getConsent(issueKey: JiraIssueKey): Promise<ConsentRecord | null> {
     return this.consents.get(issueKey) ?? null;
@@ -164,10 +211,65 @@ export class MemoryBrainStore implements BrainStore {
   async claimOnce(name: string): Promise<boolean> {
     if (this.claims.has(name)) return false;
     this.claims.add(name);
+    this.claimTimes.set(name, isoNow(this.clock.now));
     return true;
   }
-  async appendAudit(event: BrainAuditEvent): Promise<void> {
+  async claimedAt(name: string): Promise<IsoTimestamp | null> {
+    return this.claims.has(name) ? (this.claimTimes.get(name) ?? isoNow(this.clock.now)) : null;
+  }
+  private readonly auditIds = new Set<string>();
+  async appendAudit(event: BrainAuditEvent, id?: string): Promise<void> {
+    if (id !== undefined && this.auditIds.has(`${event.at}:${id}`)) return;
+    if (id !== undefined) this.auditIds.add(`${event.at}:${id}`);
     this.audit.push(event);
+  }
+  async getPetitions(key: AnalysisKey, spaceKey: SpaceKey): Promise<readonly PetitionRecord[]> {
+    const attempts: PetitionRecord[] = [];
+    for (;;) {
+      const record = this.petitions.get(BRAIN_STORAGE.petition(key, spaceKey, attempts.length + 1));
+      if (record === undefined) return attempts;
+      attempts.push(record);
+    }
+  }
+  async openPetition(record: PetitionRecord): Promise<boolean> {
+    const name = BRAIN_STORAGE.petition(record.key, record.spaceKey, record.attempt);
+    if (this.petitions.has(name)) return false;
+    this.petitions.set(name, record);
+    this.petitionWrites.push(record);
+    return true;
+  }
+  async putPetition(record: PetitionRecord): Promise<void> {
+    this.petitionWrites.push(record);
+    this.petitions.set(BRAIN_STORAGE.petition(record.key, record.spaceKey, record.attempt), record);
+  }
+  /** Commits by pull request and space, in the order they were petitioned for. */
+  readonly petitioned = new Map<string, CommitSha[]>();
+  async rememberPetitioned(key: AnalysisKey, spaceKey: SpaceKey): Promise<boolean> {
+    const known = this.petitioned.get(`${prKeyString(key)}:${spaceKey}`) ?? [];
+    if (known.includes(key.headSha)) return true;
+    if (known.length >= MAX_PETITIONS_PER_PR) return false;
+    this.petitioned.set(`${prKeyString(key)}:${spaceKey}`, [...known, key.headSha]);
+    return true;
+  }
+  async petitionedCommits(pr: PrRef, spaceKey: SpaceKey): Promise<readonly CommitSha[]> {
+    return this.petitioned.get(`${prKeyString(pr)}:${spaceKey}`) ?? [];
+  }
+  async sponsorsOf({ headSha }: AnalysisKey): Promise<readonly AccountId[]> {
+    return [...(this.sponsors.get(headSha) ?? [])];
+  }
+  /** Without a slot, for tests: the next one. */
+  async addSponsor(key: AnalysisKey, accountId: AccountId, slot?: number): Promise<boolean> {
+    const known = this.sponsors.get(key.headSha) ?? [];
+    if (slot !== undefined && slot !== known.length + 1) return false;
+    this.sponsors.set(key.headSha, [...known, accountId]);
+    return true;
+  }
+  async getRosterEstimate(spaceKey: SpaceKey): Promise<RosterEstimate | null> {
+    return this.rosterEstimates.get(spaceKey) ?? null;
+  }
+  async putRosterEstimate(estimate: RosterEstimate): Promise<void> {
+    if (this.indexFailure !== null) throw new Error(this.indexFailure);
+    this.rosterEstimates.set(estimate.spaceKey, estimate);
   }
 }
 
@@ -231,6 +333,38 @@ export class FakeTickets extends FakeIssues implements RiskTickets {
 
 export class FakeConsentTasks extends FakeIssues implements ConsentTasks {}
 
+/** Comments on consent cards. `posted` is every comment ever created; `replaced` every edit, in order. */
+export class FakeComments implements IssueComments {
+  readonly posted: { readonly issueKey: JiraIssueKey; readonly commentId: string; readonly body: AdfDocument }[] = [];
+  readonly replaced: { readonly issueKey: JiraIssueKey; readonly commentId: string; readonly body: AdfDocument }[] = [];
+  failure: TicketError | null = null;
+  /** Runs while Jira is handling a post, for tests of what can happen meanwhile. */
+  duringPost: (() => Promise<void>) | null = null;
+  async post(issueKey: JiraIssueKey, body: AdfDocument): Promise<Result<{ readonly commentId: string }, TicketError>> {
+    if (this.duringPost !== null) await this.duringPost();
+    if (this.failure !== null) return err(this.failure);
+    const commentId = String(10_001 + this.posted.length);
+    this.posted.push({ issueKey, commentId, body });
+    return this.losesAnswers ? err({ kind: 'FAILED', message: 'post comment: timeout' }) : ok({ commentId });
+  }
+  /** Posts that Jira takes but whose answer is lost on the way back. */
+  losesAnswers = false;
+  /** Comments somebody has deleted in Jira. */
+  readonly deleted = new Set<string>();
+  async find(issueKey: JiraIssueKey, petitionId: string, attempt: number): Promise<Result<string | null, TicketError>> {
+    if (this.failure !== null) return err(this.failure);
+    const current = (id: string, body: AdfDocument) => this.replaced.filter((edit) => edit.commentId === id).at(-1)?.body ?? body;
+    const match = [...this.posted].reverse().find((comment) => comment.issueKey === issueKey && !this.deleted.has(comment.commentId) && namesPetition(current(comment.commentId, comment.body), petitionId, attempt));
+    return ok(match?.commentId ?? null);
+  }
+  async replace(issueKey: JiraIssueKey, commentId: string, body: AdfDocument): Promise<Result<void, TicketError>> {
+    if (this.failure !== null) return err(this.failure);
+    if (this.deleted.has(commentId)) return err({ kind: 'GONE', message: 'replace comment: HTTP 404' });
+    this.replaced.push({ issueKey, commentId, body });
+    return ok(undefined);
+  }
+}
+
 export class FakeGate implements GateClient {
   readonly decisions: Decision[] = [];
   decisionReply: (decision: Decision) => Result<DecisionPushResponse, CallError> = (decision) =>
@@ -251,9 +385,42 @@ export class FakeGate implements GateClient {
   constructor(store: BrainStore) {
     this.store = store;
   }
-  statusReply: (request: StatusRequest) => Result<StatusResponse, CallError> = (request) => ok({ v: 'v1', key: request.key, current: true, state: 'SIGNOFF_REQUIRED', signed: [] });
+  /** The commit each pull request was last analysed at: until a test says otherwise, its head. */
+  private headOf({ key }: StatusRequest): CommitSha {
+    const pushed = this.pushed.filter((verdict) => prKeyString(verdict.key) === prKeyString(key));
+    return pushed.at(-1)?.key.headSha ?? key.headSha;
+  }
+  statusReply: (request: StatusRequest) => Result<StatusResponse, CallError> = (request) => {
+    const head = this.headOf(request);
+    return ok({ v: 'v1', key: request.key, current: head === request.key.headSha, head, state: 'SIGNOFF_REQUIRED', signed: [] });
+  };
   async status(request: StatusRequest): Promise<Result<StatusResponse, CallError>> {
     return this.statusReply(request);
+  }
+  /** Until a test says otherwise there is no such pull request or repository. */
+  inspectReply: (request: InspectRequest) => Result<InspectResponse, CallError> = () => ok({ v: 'v1', outcome: 'NOT_FOUND' });
+  readonly inspected: InspectRequest[] = [];
+  async inspect(request: InspectRequest): Promise<Result<InspectResponse, CallError>> {
+    this.inspected.push(request);
+    return this.inspectReply(request);
+  }
+  /** Until a test says otherwise, whatever can be inspected or simulated has an owner, and it is the same one. */
+  ownerReply: (request: OwnerRequest) => Result<OwnerResponse, CallError> = ({ v, workspace, repoSlug }) => {
+    const seen = this.inspectReply({ v, workspace, repoSlug, prId: 7 });
+    const found = seen.ok && 'fullName' in seen.value ? seen : this.simulateReply({ v, workspace, repoSlug, diff: 'x' });
+    if (!found.ok) return found;
+    return 'fullName' in found.value ? ok({ v, outcome: 'FOUND', fullName: found.value.fullName, serviceSpace: found.value.serviceSpace }) : ok({ v, outcome: 'NOT_FOUND' });
+  };
+  readonly owners: OwnerRequest[] = [];
+  async owner(request: OwnerRequest): Promise<Result<OwnerResponse, CallError>> {
+    this.owners.push(request);
+    return this.ownerReply(request);
+  }
+  simulateReply: (request: SimulateRequest) => Result<SimulateResponse, CallError> = () => ok({ v: 'v1', outcome: 'NOT_FOUND' });
+  readonly simulated: SimulateRequest[] = [];
+  async simulate(request: SimulateRequest): Promise<Result<SimulateResponse, CallError>> {
+    this.simulated.push(request);
+    return this.simulateReply(request);
   }
   pingReply: ((request: PairProofRequest) => Promise<Result<PairProofResponse, CallError>>) | null = null;
   unpairReply: ((request: PairProofRequest) => Promise<Result<PairProofResponse, CallError>>) | null = null;
@@ -304,12 +471,13 @@ export interface BrainHarness {
   readonly gate: FakeGate;
   readonly tickets: FakeTickets;
   readonly consentTasks: FakeConsentTasks;
+  readonly comments: FakeComments;
   readonly clock: { now: Date };
   /** Re-derives the pairing-dependent deps from the store, as a fresh invocation would. */
   reload(): Promise<void>;
 }
 
-type Parts = Pick<BrainDeps, 'queue' | 'spaces' | 'graph' | 'model' | 'gate' | 'tickets' | 'consentTasks'>;
+type Parts = Pick<BrainDeps, 'queue' | 'spaces' | 'graph' | 'model' | 'gate' | 'tickets' | 'consentTasks' | 'comments'>;
 
 function depsFor(store: MemoryBrainStore, parts: Parts, record: PairingRecord | null, clock: { now: Date }): BrainDeps {
   return {
@@ -330,13 +498,15 @@ export function brainHarness(options: { readonly pairing?: PairingState } = {}):
   const model = new FakeModel();
   const tickets = new FakeTickets();
   const consentTasks = new FakeConsentTasks();
+  const comments = new FakeComments();
   const gate = new FakeGate(store);
   const clock = { now: new Date('2026-11-26T10:00:00.000Z') };
   const state = options.pairing ?? 'ACTIVE';
   const record: PairingRecord | null =
     state === 'UNPAIRED' ? null : { status: state, key: TEST_KEY, workspaceUuid: TEST_WS, gateUrl: TEST_GATE_URL, pairedAt: state === 'ACTIVE' ? PAIRED_AT : null };
   store.pairingRecord = record;
-  const parts = { queue, spaces, graph, model, gate, tickets, consentTasks };
+  store.clock = clock;
+  const parts = { queue, spaces, graph, model, gate, tickets, consentTasks, comments };
   const harness: BrainHarness = {
     deps: depsFor(store, parts, record, clock),
     store,
@@ -347,6 +517,7 @@ export function brainHarness(options: { readonly pairing?: PairingState } = {}):
     gate,
     tickets,
     consentTasks,
+    comments,
     clock,
     async reload() {
       harness.deps = depsFor(store, parts, await store.getPairing(), clock);
