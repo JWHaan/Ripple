@@ -62,6 +62,9 @@ export async function recordSignoff(slots: SignoffSlots, signoff: SignoffRecord,
   for (let slot = 1; slot <= signoffSlotLimit(approvals) && written === null; slot += 1) {
     if (taken.has(slot)) continue;
     if (await slots.write(slot, signoff)) written = slot;
+    // Lost to the same person, signing twice at once? Then one slot is enough: a few of those would
+    // otherwise leave none for anybody else.
+    else if ((await slots.read()).some((entry) => entry.signoff.signer.accountId === signoff.signer.accountId)) return 'ALREADY_SIGNED';
   }
   if (written === null) return 'FULL';
 

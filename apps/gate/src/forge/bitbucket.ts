@@ -7,13 +7,17 @@ import {
   ok,
   parseAccountId,
   parseCommitSha,
+  parseRepoUuid,
+  parseWorkspaceUuid,
   type CommitSha,
   type PrRef,
+  type RepoUuid,
   type Result,
+  type WorkspaceUuid,
 } from '@ripple/contracts';
 import { z } from 'zod';
 import { contributorsOf, type RawCommit } from '../contributors.ts';
-import type { BitbucketError, BitbucketPort, Contributors } from '../ports.ts';
+import type { BitbucketError, BitbucketPort, Contributors, RepoRef, RepositoryFacts } from '../ports.ts';
 import type { PullRequestSnapshot } from '../types.ts';
 
 const pullRequestSchema = z.object({
@@ -36,6 +40,14 @@ const commitSchema = z.object({ hash: z.string() });
 
 const MAX_COMMIT_PAGES = 10;
 
+/** Where the next page starts, taken from its link: only these two values, and never the link itself. */
+function cursorOf(link: string): { readonly page: string; readonly ctx: string } | null {
+  if (!URL.canParse(link)) return null;
+  const { searchParams } = new URL(link);
+  const page = searchParams.get('page') ?? '';
+  return page === '' ? null : { page, ctx: searchParams.get('ctx') ?? '' };
+}
+
 const commitsPageSchema = z.object({
   values: z.array(
     z.object({
@@ -51,9 +63,22 @@ const commitsPageSchema = z.object({
   next: z.string().optional(),
 });
 
+const repositorySchema = z.object({
+  uuid: z.string(),
+  full_name: z.string(),
+  workspace: z.object({ uuid: z.string(), slug: z.string() }),
+  mainbranch: z.object({ name: z.string() }).nullish(),
+});
+
+/** What `src` says a path is. A third kind would be something nobody here knows how to read. */
+const entrySchema = z.object({ type: z.enum(['commit_file', 'commit_directory']) });
+
+const branchSchema = z.object({ name: z.string(), target: z.object({ hash: z.string() }) });
+
+/** 401 is this app failing to sign in: unlike 403 and 404 it says nothing about what was asked for, and passes. */
 function failure(status: number, what: string): BitbucketError {
   const kind =
-    status === 404 ? 'NOT_FOUND' : status === 401 || status === 403 ? 'FORBIDDEN' : status === 429 ? 'RATE_LIMITED' : 'UPSTREAM';
+    status === 404 ? 'NOT_FOUND' : status === 403 ? 'FORBIDDEN' : status === 429 ? 'RATE_LIMITED' : 'UPSTREAM';
   return { kind, message: `${what}: HTTP ${status}` };
 }
 
@@ -64,6 +89,30 @@ async function call(request: () => Promise<APIResponse>, what: string): Promise<
     return err({ kind: 'UPSTREAM', message: `${what}: ${errorMessage(cause)}` });
   }
 }
+
+/** One GET, decoded. A body that is not the expected JSON is an error, never an exception. */
+async function readJson<T>(request: () => Promise<APIResponse>, schema: z.ZodType<T>, what: string): Promise<Result<T, BitbucketError>> {
+  const response = await call(request, what);
+  if (!response.ok) return response;
+  if (!response.value.ok) return err(failure(response.value.status, what));
+  let body: unknown;
+  try {
+    body = await response.value.json();
+  } catch {
+    return err({ kind: 'MALFORMED', message: `${what}: the response is not JSON` });
+  }
+  const decoded = decodeValue(schema, body);
+  return decoded.ok ? decoded : err({ kind: 'MALFORMED', message: `${what}: ${decoded.error.message}` });
+}
+
+/** Encodes each segment and keeps the slashes: `route` refuses a parameter that contains one. */
+const pathRoute = (path: string) => assumeTrustedRoute(path.split('/').map(encodeURIComponent).join('/'));
+
+/**
+ * A slug or branch that could name some other resource. `..` is refused wherever it stands: git
+ * allows it in no branch name, and `route` in no parameter.
+ */
+const escapes = (path: string): boolean => path.split('/').some((segment) => segment === '' || segment === '.' || segment.includes('..'));
 
 /** Bitbucket accepts `{uuid}` wherever a workspace or repository slug is expected. */
 const wrap = (uuid: string): string => `{${uuid}}`;
@@ -91,6 +140,8 @@ export const bitbucket: BitbucketPort = {
         'resolve head commit',
       );
       if (!commit.ok) return commit;
+      // NOT_FOUND is reserved for the pull request itself: this one exists, its commit is what is missing.
+      if (commit.value.status === 404) return err({ kind: 'UPSTREAM', message: 'resolve head commit: HTTP 404' });
       if (!commit.value.ok) return err(failure(commit.value.status, 'resolve head commit'));
       const commitBody: unknown = await commit.value.json();
       const resolved = decodeValue(commitSchema, commitBody);
@@ -133,41 +184,89 @@ export const bitbucket: BitbucketPort = {
     return ok(await response.value.text());
   },
 
-  async getFile(pr: PrRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>> {
-    const ws = wrap(pr.workspaceUuid);
-    const repo = wrap(pr.repoUuid);
-    const encodedPath = assumeTrustedRoute(path.split('/').map(encodeURIComponent).join('/'));
+  async getFile({ workspaceUuid, repoUuid }: RepoRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>> {
+    const ws = wrap(workspaceUuid);
+    const repo = wrap(repoUuid);
+    const encodedPath = pathRoute(path);
+    // Asked for a directory, Bitbucket answers with a listing of it, which must not be read as a file's text.
+    const entry = await readJson(
+      () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/src/${commit}/${encodedPath}?format=meta`),
+      entrySchema,
+      'read file',
+    );
+    if (!entry.ok) return entry.error.kind === 'NOT_FOUND' ? ok(null) : entry;
+    if (entry.value.type === 'commit_directory') return ok(null);
     const response = await call(
       () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/src/${commit}/${encodedPath}`),
       'read file',
     );
     if (!response.ok) return response;
-    if (response.value.status === 404) return ok(null);
+    if (response.value.status === 404) return err({ kind: 'UPSTREAM', message: 'read file: listed, but HTTP 404' });
     if (!response.value.ok) return err(failure(response.value.status, 'read file'));
     return ok(await response.value.text());
+  },
+
+  async everTouched({ workspaceUuid, repoUuid }: RepoRef, commit: CommitSha, path: string): Promise<Result<boolean, BitbucketError>> {
+    const ws = wrap(workspaceUuid);
+    const repo = wrap(repoUuid);
+    const found = await readJson(
+      () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/commits/${commit}?path=${path}&pagelen=1`),
+      z.object({ values: z.array(commitSchema) }),
+      'read history',
+    );
+    return found.ok ? ok(found.value.values.length > 0) : found;
   },
 
   async getContributors(snapshot: PullRequestSnapshot): Promise<Result<Contributors, BitbucketError>> {
     const ws = wrap(snapshot.ref.workspaceUuid);
     const repo = wrap(snapshot.ref.repoUuid);
     const commits: RawCommit[] = [];
-    // Pages are requested by number. The `next` link is only a signal that another page exists.
-    for (let page = 1; ; page += 1) {
+    // The commits of exactly what was analysed, by its two ends: what the pull request holds while this
+    // runs may be something else for a moment, and then whoever wrote part of this could sign it.
+    let next: { readonly page: string; readonly ctx: string } | null = { page: '1', ctx: '' };
+    for (let page = 1; next !== null; page += 1) {
       if (page > MAX_COMMIT_PAGES) return err({ kind: 'TOO_MANY_PAGES', message: `pull request has more than ${MAX_COMMIT_PAGES} pages of commits` });
-      const response = await call(
-        () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/pullrequests/${snapshot.ref.prId}/commits?page=${page}&pagelen=50`),
-        'read commits',
-      );
+      const at: { readonly page: string; readonly ctx: string } = next;
+      const base = route`/2.0/repositories/${ws}/${repo}/commits/${snapshot.headSha}?exclude=${snapshot.destinationCommit}&pagelen=50&page=${at.page}`;
+      const response = await call(() => api.asApp().requestBitbucket(at.ctx === '' ? base : route`/2.0/repositories/${ws}/${repo}/commits/${snapshot.headSha}?exclude=${snapshot.destinationCommit}&pagelen=50&page=${at.page}&ctx=${at.ctx}`), 'read commits');
       if (!response.ok) return response;
       if (!response.value.ok) return err(failure(response.value.status, 'read commits'));
       const body: unknown = await response.value.json();
       const decoded = decodeValue(commitsPageSchema, body);
       if (!decoded.ok) return err({ kind: 'MALFORMED', message: `commits payload: ${decoded.error.message}` });
       commits.push(...decoded.value.values);
-      if (decoded.value.next === undefined) break;
+      next = decoded.value.next === undefined ? null : cursorOf(decoded.value.next);
+      if (decoded.value.next !== undefined && next === null) return err({ kind: 'MALFORMED', message: 'commits payload: unusable next page' });
     }
     const folded = contributorsOf(commits);
     if (!folded.ok) return err({ kind: 'MALFORMED', message: folded.error });
     return ok(folded.value);
+  },
+
+  async findRepository(workspaceUuid: WorkspaceUuid, repoSlug: string): Promise<Result<RepositoryFacts, BitbucketError>> {
+    if (escapes(repoSlug)) return err({ kind: 'NOT_FOUND', message: 'find repository: not a slug' });
+    const ws = wrap(workspaceUuid);
+    const found = await readJson(() => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repoSlug}`), repositorySchema, 'find repository');
+    if (!found.ok) return found;
+    const { uuid, full_name: fullName, workspace, mainbranch } = found.value;
+    const repoUuid = parseRepoUuid(uuid);
+    const answeredBy = parseWorkspaceUuid(workspace.uuid);
+    if (repoUuid === null || answeredBy === null) return err({ kind: 'MALFORMED', message: 'find repository: unusable uuid' });
+    return ok({ workspaceUuid: answeredBy, workspaceSlug: workspace.slug, repoUuid, fullName, mainBranch: mainbranch?.name ?? null });
+  },
+
+  async branchHead(workspaceUuid: WorkspaceUuid, repoUuid: RepoUuid, branch: string): Promise<Result<CommitSha, BitbucketError>> {
+    if (escapes(branch)) return err({ kind: 'MALFORMED', message: 'read branch: not a branch name' });
+    const ws = wrap(workspaceUuid);
+    const repo = wrap(repoUuid);
+    const name = pathRoute(branch);
+    const found = await readJson(
+      () => api.asApp().requestBitbucket(route`/2.0/repositories/${ws}/${repo}/refs/branches/${name}?fields=name,target.hash`),
+      branchSchema,
+      'read branch',
+    );
+    if (!found.ok) return found;
+    const sha = found.value.name === branch ? parseCommitSha(found.value.target.hash) : null;
+    return sha === null ? err({ kind: 'MALFORMED', message: 'read branch: no 40-character SHA for this branch' }) : ok(sha);
   },
 };

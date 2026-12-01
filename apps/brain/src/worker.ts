@@ -7,11 +7,14 @@
 import {
   CONTRACT_VERSION,
   attestVerdict,
+  errorMessage,
   isoNow,
+  stableJson,
   type AnalysisErrorCode,
   type AnalysisKey,
   type AnalyzeRequest,
   type ImpactedSpace,
+  type RosterMember,
   type SignoffRequirement,
   type SpaceKey,
   type Verdict,
@@ -38,6 +41,15 @@ function directoryFailure(error: DirectoryError): Failure {
   }
 }
 
+/** For `ripple_simulate_impact` only. Nothing that authorises anyone reads it, so failing to write it is harmless. */
+async function rememberRoster(deps: BrainDeps, spaceKey: SpaceKey, members: readonly RosterMember[]): Promise<void> {
+  try {
+    await deps.store.putRosterEstimate({ v: CONTRACT_VERSION, spaceKey, members, resolvedAt: isoNow(deps.now()) });
+  } catch (cause) {
+    console.warn(`roster estimate for ${spaceKey} not stored: ${errorMessage(cause)}`);
+  }
+}
+
 async function analyse(deps: BrainDeps, request: AnalyzeRequest): Promise<Verdict> {
   const base = () => ({ v: CONTRACT_VERSION, key: request.key, analyzedAt: isoNow(deps.now()) });
   const failed = (error: Failure): Verdict => ({ ...base(), status: 'FAILED', error });
@@ -59,6 +71,7 @@ async function analyse(deps: BrainDeps, request: AnalyzeRequest): Promise<Verdic
     const space = await lookup(key, 'downstream');
     if ('code' in space) return failed(space);
     const { ownership, roster } = await resolveOwnership(deps.graph, space);
+    if (roster.status === 'VERIFIED') await rememberRoster(deps, key, roster.members);
     impacted.push({ spaceKey: key, name: space.name, ownership });
     // Only a space that needs more than one signer carries the count; one is the default.
     const approvals = request.service.approvals?.[key];
@@ -74,6 +87,34 @@ async function analyse(deps: BrainDeps, request: AnalyzeRequest): Promise<Verdic
   });
 
   return { ...base(), status: 'COMPLETE', service: request.service, impacted, signoffRequirements, narrative };
+}
+
+/** What Forge takes for one value, less a margin. */
+const MAX_STORED_BYTES = 235 * 1024;
+
+/** Stores how the analysis ended; null if it has ended before. What is stored here is what Gate gets. */
+async function store(deps: BrainDeps, { key, pullRequest, diff, repo }: AnalyzeRequest, verdict: Verdict): Promise<Verdict | null> {
+  const record = { state: 'COMPLETE' as const, v: CONTRACT_VERSION, key, pullRequest, diff, repo, updatedAt: isoNow(deps.now()) };
+  let ended = verdict;
+  if (verdict.status === 'COMPLETE') {
+    try {
+      const finished = await deps.store.finishAnalysis({ ...record, verdict });
+      return stableJson(finished.verdict) === stableJson(verdict) ? verdict : null;
+    } catch (cause) {
+      console.error(`analysis of PR ${key.prId} @ ${key.headSha} could not be stored: ${errorMessage(cause)}`);
+      // Trying again helps unless it is the size, and Gate has to learn which of the two it is.
+      const tooLarge = Buffer.byteLength(JSON.stringify({ ...record, verdict })) > MAX_STORED_BYTES;
+      const error = tooLarge
+        ? { code: 'INTERNAL' as const, message: 'The analysis is too large to be stored: too many downstream spaces with too many members.', retryable: false }
+        : { code: 'INTERNAL' as const, message: 'The analysis could not be stored.', retryable: true };
+      ended = { v: CONTRACT_VERSION, key, analyzedAt: verdict.analyzedAt, status: 'FAILED', error };
+    }
+  }
+  const known = await deps.store.getAnalysis(key);
+  if (known?.state === 'COMPLETE' && known.verdict.status === 'COMPLETE') return null;
+  // Once, and never again after the push: from then on Gate may have asked for another attempt.
+  await deps.store.putAnalysis({ ...record, verdict: ended });
+  return ended;
 }
 
 export async function runAnalysisJob(deps: BrainDeps, key: AnalysisKey): Promise<WorkerOutcome> {
@@ -98,16 +139,10 @@ export async function runAnalysisJob(deps: BrainDeps, key: AnalysisKey): Promise
     };
   }
 
-  const complete = {
-    state: 'COMPLETE' as const,
-    v: CONTRACT_VERSION,
-    key,
-    verdict,
-    pullRequest: record.request.pullRequest,
-    diff: record.request.diff,
-    repo: record.request.repo,
-  };
-  await deps.store.putAnalysis({ ...complete, pushedToGate: false, updatedAt: isoNow(deps.now()) });
+  const stored = await store(deps, record.request, verdict);
+  // Redelivered or requested again meanwhile: the first answer is the one Gate has, so it stands.
+  if (stored === null) return { kind: 'SKIPPED', reason: 'ALREADY_COMPLETE' };
+  verdict = stored;
 
   // If the push is lost, Gate re-requests the analysis and receives this verdict inline.
   const pushed = await deps.gate.pushVerdict(deps.signingKey === null ? verdict : attestVerdict(verdict, deps.signingKey));
@@ -116,7 +151,6 @@ export async function runAnalysisJob(deps: BrainDeps, key: AnalysisKey): Promise
     if (verdict.status === 'COMPLETE') await openConsentTasks(deps, key, verdict, record.request.pullRequest);
     return { kind: 'DONE', verdict, pushed: false };
   }
-  await deps.store.putAnalysis({ ...complete, pushedToGate: true, updatedAt: isoNow(deps.now()) });
   if (verdict.status === 'COMPLETE') await openConsentTasks(deps, key, verdict, record.request.pullRequest);
   return { kind: 'DONE', verdict, pushed: true };
 }

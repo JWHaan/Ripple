@@ -63,7 +63,7 @@ modules:
         function: settings-resolver-fn
 
   # Inbound half of the inter-app contract: Brain -> Gate (verdict, decision, status,
-  # ping, unpair). Public URL; every request is authenticated in-handler with HMAC-SHA256 (packages/contracts/src/signing.ts).
+  # inspect, simulate, ping, unpair). Public URL; every request is authenticated in-handler with HMAC-SHA256 (packages/contracts/src/signing.ts).
   webtrigger:
     - key: gate-api
       function: gate-api-fn

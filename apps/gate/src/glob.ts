@@ -28,24 +28,27 @@ export function compileGlob(source: string): CompiledGlob | null {
   if (source.length === 0 || source.length > MAX_GLOB_CHARS) return null;
   if (/[\u0000-\u001f\u007f]/.test(source)) return null;
   // Forms other tools accept but that would never match here: refused, or the space would go ungated.
-  if (/^(?:!|\/|\.\.?\/)|[{}\\]/.test(source)) return null;
+  if (/^!|[{}\\]/.test(source) || source !== source.trim()) return null;
+  if (source.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) return null;
+  // By character, as paths are walked: some take two UTF-16 units.
+  const chars = [...source];
   const tokens: Token[] = [];
   let i = 0;
-  while (i < source.length) {
-    if (source.startsWith('**/', i)) {
+  while (i < chars.length) {
+    if (chars[i] === '*' && chars[i + 1] === '*' && chars[i + 2] === '/') {
       tokens.push({ kind: 'DIRS' });
       i += 3;
-    } else if (source.startsWith('**', i)) {
+    } else if (chars[i] === '*' && chars[i + 1] === '*') {
       tokens.push({ kind: 'ANY' });
       i += 2;
-    } else if (source[i] === '*') {
+    } else if (chars[i] === '*') {
       tokens.push({ kind: 'STAR' });
       i += 1;
-    } else if (source[i] === '?') {
+    } else if (chars[i] === '?') {
       tokens.push({ kind: 'ONE' });
       i += 1;
     } else {
-      tokens.push({ kind: 'LIT', char: source[i] ?? '' });
+      tokens.push({ kind: 'LIT', char: chars[i] ?? '' });
       i += 1;
     }
   }

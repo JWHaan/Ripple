@@ -22,10 +22,11 @@ import {
   type WebTriggerResponseShape,
   type WorkspaceUuid,
 } from '@ripple/contracts';
-import { appendAudit, logLabel } from './intake.ts';
+import { inspect, owner, simulate } from './agent-routes.ts';
+import { appendAudit, auditException, auditSignoff, logLabel } from './intake.ts';
 import { pairingProof } from './pairing.ts';
 import type { GateDeps } from './ports.ts';
-import { recordSignoff, signoffSlotLimit } from './signoffs.ts';
+import { countedEntries, recordSignoff, signoffSlotLimit } from './signoffs.ts';
 import { applyRisk, applyVerdict, awaitsVerdict, approvalsOf, hasVerdict, signoffEligible } from './state.ts';
 import type { GateRecord, SignoffRecord } from './types.ts';
 
@@ -123,7 +124,12 @@ async function storeDecision(deps: GateDeps, body: string): Promise<WebTriggerRe
       approvals,
     );
     console.log(`decision SIGNOFF for ${label} (${decision.spaceKey}): ${outcome}`);
-    if (outcome === 'RECORDED') await appendAudit(deps, decision.key, { type: 'SIGNOFF_RECORDED', signoff });
+    if (outcome === 'RECORDED' || outcome === 'ALREADY_SIGNED') {
+      // The one that is stored, which may be an earlier one whose entry was never written.
+      const counted = countedEntries(await deps.store.readSignoffs(decision.key, decision.spaceKey, signoffSlotLimit(approvals)), approvals);
+      const own = counted.find((entry) => entry.signoff.signer.accountId === signoff.signer.accountId);
+      if (own !== undefined) await auditSignoff(deps, decision.key, own.signoff);
+    }
     if (outcome === 'FULL') return reply({ ...keyed, outcome: 'WRONG_STATE' });
     // Re-read: other signers may have landed since `record` was loaded.
     current = (await deps.store.getRecord(decision.key)) ?? record;
@@ -135,8 +141,8 @@ async function storeDecision(deps: GateDeps, body: string): Promise<WebTriggerRe
     }
     if (effect.changed) {
       await deps.store.putRecord(effect.record);
-      if (effect.record.state === 'RISK_ACCEPTED') await appendAudit(deps, decision.key, { type: 'RISK_ACCEPTED', exception: effect.record.exception });
     }
+    if (effect.record.state === 'RISK_ACCEPTED') await auditException(deps, decision.key, effect.record.exception);
     console.log(`decision RISK_ACCEPTED for ${label}: ${record.state} -> ${effect.record.state}${effect.changed ? '' : ' (no change)'}`);
     current = effect.record;
   }
@@ -158,6 +164,7 @@ async function storeStatus(deps: GateDeps, body: string): Promise<WebTriggerResp
     v: CONTRACT_VERSION,
     key,
     current: pointer?.headSha === headSha,
+    ...(pointer === null ? {} : { head: pointer.headSha }),
     state: record.state,
     signed: hasVerdict(record) ? record.signoffs.map((signoff) => ({ spaceKey: signoff.spaceKey, signer: signoff.signer })) : [],
   };
@@ -199,6 +206,9 @@ export async function handleGateRequest(deps: GateDeps, request: WebTriggerReque
       case GATE_ROUTES.verdict:
       case GATE_ROUTES.decision:
       case GATE_ROUTES.status:
+      case GATE_ROUTES.owner:
+      case GATE_ROUTES.inspect:
+      case GATE_ROUTES.simulate:
         break;
       default:
         return apiError('UNKNOWN_ROUTE', 'no such route');
@@ -211,6 +221,12 @@ export async function handleGateRequest(deps: GateDeps, request: WebTriggerReque
         return await storeVerdict(deps, body);
       case GATE_ROUTES.decision:
         return await storeDecision(deps, body);
+      case GATE_ROUTES.owner:
+        return await owner(deps, body);
+      case GATE_ROUTES.inspect:
+        return await inspect(deps, body);
+      case GATE_ROUTES.simulate:
+        return await simulate(deps, body);
       default:
         return await storeStatus(deps, body);
     }

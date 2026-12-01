@@ -136,7 +136,8 @@ test('PR hook: a sensitive diff dispatches one analyze request keyed by the full
   assert.ok(request);
   assert.equal(request.key.headSha, SHA_A);
   assert.equal(request.key.headSha.length, 40);
-  assert.deepEqual(request.service, { id: 'auth-service', spaceKey: 'PLAT', downstream: ['MPLAT', 'MOB'], configPath: 'ripple.yml', configSource: 'DESTINATION_BRANCH' });
+  const touched = { MPLAT: ['src/auth/token.ts'], MOB: ['src/auth/token.ts'] };
+  assert.deepEqual(request.service, { id: 'auth-service', spaceKey: 'PLAT', downstream: ['MPLAT', 'MOB'], touched, configPath: 'ripple.yml', configSource: 'DESTINATION_BRANCH' });
   assert.ok(request.diff.findings.length > 0);
   assert.ok([...h.store.records.keys()].every((k) => k.endsWith(SHA_A)));
   assert.ok(h.store.audit.every((e) => e.headSha.length === 40));

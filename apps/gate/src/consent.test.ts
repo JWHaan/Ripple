@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   GATE_ROUTES,
   analysisKeyString,
+  analyzeRequestSchema,
   attest,
   attestVerdict,
   decodeJson,
@@ -435,6 +436,9 @@ test('glob: the wildcards mean what ripple.yml documents', () => {
   assert.equal(g('**/*.sql', 'db/migrations/1.sql'), true);
   assert.equal(g('**/*.sql', '1.sql'), true, 'a double star then a slash also matches at the root');
   assert.equal(g('a?c', 'abc'), true);
+  // A character is one, however many units it takes: also where the pattern names it.
+  assert.equal(g('📦/**', '📦/a.ts'), true);
+  assert.equal(g('a?c', 'a📦c'), true);
   assert.equal(g('a?c', 'a/c'), false);
   assert.equal(g('a.c', 'abc'), false, 'dots are literal');
   assert.equal(g('src/(x)', 'src/(x)'), true, 'other characters are literal');
@@ -536,8 +540,8 @@ test('attestation: an unattested verdict is refused whether pushed or returned i
 });
 
 test('declaration: glob forms that could never match are refused instead of leaving a space ungated', () => {
-  for (const path of ['/api/**', './api/**', '../api', '!api/**', 'src/{a,b}/**', 'src\\\\api']) assert.equal(compileGlob(path), null, path);
-  for (const path of ['api/**', 'app/[id]/page.tsx', '.github/**', '**/*.sql']) assert.notEqual(compileGlob(path), null, path);
+  for (const path of ['/api/**', './api/**', '../api', '!api/**', 'src/{a,b}/**', 'src\\\\api', 'api/', 'api//**', 'a/./b/**', 'a/../b/**', 'api/.', 'api/..', '**/', 'api/** ', ' api/**']) assert.equal(compileGlob(path), null, path);
+  for (const path of ['api/**', 'app/[id]/page.tsx', '.github/**', '**/*.sql', 'a/..b/**', '.../a']) assert.notEqual(compileGlob(path), null, path);
 });
 
 test('contributors: a bot or deleted user with no account id is excluded by name, not an error', () => {
@@ -554,4 +558,261 @@ test('context: an unparseable workspace field is ignored, but two that disagree 
   assert.equal(workspaceFromContext({ extension: { workspace: { uuid: `{${ws}}` } } }), ws);
   assert.equal(workspaceFromContext({ workspaceId: other, installContext: arn }), null);
   assert.equal(workspaceFromContext({ workspaceId: 'acme' }), null);
+});
+
+test('tamper: a genuine record of one commit, stored under another commit, counts for nothing there', async () => {
+  const h = await cleared();
+  const genuine = h.store.records.get(analysisKeyString(KEY));
+  assert.ok(genuine);
+  assert.equal((await check(h)).status, 'PASSED');
+  h.bitbucket.headSha = SHA_B;
+  // Also with nothing to sign, and with a record that never had a verdict: neither has a sign-off to check.
+  const unsigned = attestVerdict({ ...verdictFixture(), signoffRequirements: [] }, TEST_KEY) as CompleteVerdict;
+  const free = { ...genuine, state: 'CLEARED', verdict: unsigned, signoffs: [] } as typeof genuine;
+  const harmless = { v: 'v1', key: KEY, state: 'NO_SENSITIVE_SURFACE', createdAt: AT, updatedAt: AT } as typeof genuine;
+  for (const moved of [genuine, free, harmless, { ...free, key: KEY_B } as typeof genuine]) {
+    h.store.records.set(analysisKeyString(KEY_B), moved);
+    const outcome = await check(h);
+    assert.equal(outcome.status, 'FAILED');
+    assert.ok(outcome.message.startsWith('BLOCKED: ATTESTATION_INVALID'), outcome.message);
+  }
+});
+
+test('findings: a path at any length git allows still gives a request the contract accepts, and still blocks', async () => {
+  for (const length of [900, 990, 1001, 4000]) {
+    const h = gateHarness();
+    h.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+    const path = `src/auth/${'x'.repeat(length)}.ts`;
+    h.bitbucket.diff = [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, '@@ -1 +1 @@', '-a()', '+b()', ''].join('\n');
+    assert.equal((await evaluateMergeCheck(h.deps, checkEvent)).state, 'ANALYSIS_PENDING');
+    const decoded = decodeJson(analyzeRequestSchema, JSON.stringify(h.brain.requests[0]));
+    assert.ok(decoded.ok, decoded.ok ? '' : `${length}: ${decoded.error.message}`);
+    assert.deepEqual(decoded.value.service.downstream, ['MPLAT', 'MOB']);
+  }
+});
+
+test('intake: an answer lost on the way back never overwrites the decision that arrived meanwhile', async () => {
+  for (const attempt of [1, 2, 3]) {
+    for (const decided of ['SIGNOFF_REQUIRED', 'RISK_ACCEPTED', 'CLEARED'] as const) {
+      const h = gateHarness();
+      h.bitbucket.diff = TOKEN_DIFF;
+      h.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+      const real = h.deps.brain.analyze.bind(h.deps.brain);
+      let calls = 0;
+      h.deps.brain.analyze = async (request) => {
+        calls += 1;
+        if (calls < attempt) return err({ kind: 'UNREACHABLE', message: 'timeout' });
+        await real(request);
+        // Brain queued it, finished and told Gate, and only then does the call time out.
+        await pushVerdict(h, verdictFixture());
+        if (decided === 'RISK_ACCEPTED') await decisionPost(h, riskDecision());
+        if (decided === 'CLEARED') for (const space of [MPLAT, MOB]) await decisionPost(h, signoff(space, 'alice'));
+        return err({ kind: 'UNREACHABLE', message: 'timeout' });
+      };
+      for (let n = 0; n < attempt; n += 1) {
+        await check(h);
+        h.clock.now = new Date(h.clock.now.getTime() + 10 * 60_000);
+      }
+      assert.equal((await h.store.getRecord(KEY))?.state, decided, `attempt ${attempt}`);
+      assert.equal((await check(h)).state, decided);
+    }
+  }
+});
+
+test('intake: a caller that decided by an old pointer does not move a newer one back', async () => {
+  const h = gateHarness();
+  await analysed(h);
+  // Caller 1 has read head A and the pointer, which is A. Then B is pushed and evaluated.
+  const getPointer = h.store.getPointer.bind(h.store);
+  let first = true;
+  h.store.getPointer = async (pr) => {
+    const pointer = await getPointer(pr);
+    if (first) {
+      first = false;
+      h.bitbucket.headSha = SHA_B;
+      await check(h);
+    }
+    return pointer;
+  };
+  await check(h);
+  assert.equal((await getPointer(TEST_PR))?.headSha, SHA_B);
+  assert.ok(!h.store.audit.some((event) => event.type === 'HEAD_SUPERSEDED' && event.newHeadSha === SHA_A));
+});
+
+test('sign-off: one person sending many approvals at once uses one slot, and the second approver still finds theirs', async () => {
+  const h = gateHarness();
+  await analysed(h, mplatOnly(2));
+  const decisions = Array.from({ length: 12 }, (_, n) => signoffFor({ spaceKey: MPLAT, signer: person('mia'), key: KEY, decidedAt: `2026-11-26T10:05:${10 + n}.000Z` as IsoTimestamp }));
+  await Promise.all(decisions.map((decision) => decisionPost(h, decision)));
+  assert.equal(slotsOf(h, MPLAT).size, 1);
+  assert.equal(h.store.audit.filter((event) => event.type === 'SIGNOFF_RECORDED').length, 1);
+  assert.equal((await decisionPost(h, signoff(MPLAT, 'mo'))).body['outcome'], 'APPLIED');
+  assert.equal((await check(h)).status, 'PASSED');
+});
+
+test('override: the record does not grow with the signatures given before it, and still shows them', async () => {
+  const h = gateHarness();
+  await analysed(h, mplatOnly(3));
+  for (const who of ['mia', 'mo']) await decisionPost(h, signoff(MPLAT, who));
+  assert.equal((await decisionPost(h, riskDecision())).body['outcome'], 'APPLIED');
+  const record = stored(h);
+  assert.ok(record?.state === 'RISK_ACCEPTED');
+  assert.deepEqual(record.signoffs, [], 'they are in their slots');
+  const read = await h.store.getRecord(KEY);
+  assert.ok(read?.state === 'RISK_ACCEPTED');
+  assert.deepEqual(read.signoffs.map((entry) => entry.signer.displayName), ['mia', 'mo']);
+  assert.equal((await check(h)).status, 'PASSED');
+});
+
+test('declaration: no edit of ripple.yml gets past the owners it names, whatever the edit looks like', async () => {
+  const edits: [string, string][] = [
+    ['a line of dashes', '+---'],
+    ['a comment', '+# nothing to see'],
+    ['a line of dashes taken away', '----'],
+    ['what looks like a comment in code', '+// x'],
+    ['what looks like SQL', '+-- x'],
+    ['a blank line', '+'],
+    ['a one-line document', '---- {service: {id: a, jiraSpaceKey: PLAT}, downstream: [MOB]}\n+--- {service: {id: a, jiraSpaceKey: PLAT}, downstream: []}'],
+  ];
+  for (const [label, lines] of edits) {
+    for (const path of ['ripple.yml', 'ripple.yaml']) {
+      const h = gateHarness();
+      h.bitbucket.files.set(path, RIPPLE_YML);
+      const [removed, added] = ['-', '+'].map((sign) => lines.split('\n').filter((line) => line.startsWith(sign)).length);
+      h.bitbucket.diff = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,${removed} +1,${added} @@\n${lines}\n`;
+      const outcome = await check(h);
+      assert.deepEqual([outcome.status, outcome.state], ['FAILED', 'ANALYSIS_PENDING'], `${label} in ${path}`);
+    }
+  }
+  // Its mode, or a rename out of the way, is an edit too. A file of that name elsewhere is not this one.
+  for (const diff of ['diff --git a/ripple.yml b/ripple.yml\nold mode 100644\nnew mode 100755\n', 'diff --git a/ripple.yml b/x.yml\nsimilarity index 100%\nrename from ripple.yml\nrename to x.yml\n']) {
+    const h = gateHarness();
+    h.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+    h.bitbucket.diff = diff;
+    assert.equal((await check(h)).status, 'FAILED', diff);
+  }
+  const elsewhere = gateHarness();
+  elsewhere.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+  elsewhere.bitbucket.diff = 'diff --git a/sub/ripple.yml b/sub/ripple.yml\n--- a/sub/ripple.yml\n+++ b/sub/ripple.yml\n@@ -0,0 +1 @@\n+---\n';
+  assert.equal((await check(elsewhere)).status, 'INELIGIBLE');
+});
+
+test('intake: a verdict that arrives while the next attempt still reads Bitbucket is not overwritten, whatever attempt it is', async () => {
+  for (const attempts of [1, 2]) {
+    const h = gateHarness();
+    h.bitbucket.diff = TOKEN_DIFF;
+    h.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+    for (let n = 0; n < attempts; n += 1) {
+      await check(h);
+      h.clock.now = new Date(h.clock.now.getTime() + 4 * 60_000);
+    }
+    const contributors = h.bitbucket.getContributors.bind(h.bitbucket);
+    h.bitbucket.getContributors = async () => {
+      h.bitbucket.getContributors = contributors;
+      await pushVerdict(h, verdictFixture());
+      for (const space of [MPLAT, MOB]) await decisionPost(h, signoff(space, 'alice'));
+      return contributors();
+    };
+    h.deps.brain.analyze = async () => err({ kind: 'UNREACHABLE', message: 'timeout' });
+    const outcome = await check(h);
+    assert.deepEqual([outcome.status, outcome.state], ['PASSED', 'CLEARED'], `${attempts} attempts before`);
+    assert.equal((await h.store.getRecord(KEY))?.state, 'CLEARED');
+  }
+});
+
+test('intake: no outage, however long, blocks a commit for good', async () => {
+  // Nothing answers for an hour, in whatever way. Checks keep coming.
+  const outages: ((h: GateHarness) => void)[] = [
+    (h) => (h.deps.brain.analyze = async () => err({ kind: 'UNREACHABLE', message: 'timeout' })),
+    (h) => (h.deps.brain.analyze = async (request) => ok({ v: 'v1', key: request.key, state: 'IN_PROGRESS' }) as never),
+    (h) => (h.bitbucket.getDiff = async () => err({ kind: 'RATE_LIMITED', message: 'read diff: HTTP 429' })),
+    (h) => (h.bitbucket.contributors = err({ kind: 'UPSTREAM', message: 'HTTP 503' })),
+  ];
+  for (const [index, fail] of outages.entries()) {
+    const h = gateHarness();
+    h.bitbucket.diff = TOKEN_DIFF;
+    h.bitbucket.files.set('ripple.yml', RIPPLE_YML);
+    const { analyze } = h.deps.brain;
+    let asked = 0;
+    fail(h);
+    const failing = h.deps.brain.analyze.bind(h.deps.brain);
+    h.deps.brain.analyze = async (request) => ((asked += 1), failing(request));
+    for (let minute = 0; minute <= 60; minute += 1) {
+      await check(h);
+      h.clock.now = new Date(h.clock.now.getTime() + 60_000);
+    }
+    assert.ok(asked <= 8, `outage ${index}: asked ${asked} times in an hour, not on every check`);
+    Reflect.deleteProperty(h.bitbucket, 'getDiff');
+    h.bitbucket.contributors = ok({ accountIds: [], names: [] });
+    let recovered = false;
+    h.deps.brain.analyze = async (request) => ((recovered = true), analyze.call(h.deps.brain, request));
+    for (let minute = 0; minute <= 16; minute += 1) {
+      await check(h);
+      h.clock.now = new Date(h.clock.now.getTime() + 60_000);
+    }
+    assert.ok(recovered, `outage ${index}: Brain is asked again`);
+    await pushVerdict(h, verdictFixture());
+    assert.equal((await h.store.getRecord(KEY))?.state, 'SIGNOFF_REQUIRED');
+  }
+  // What cannot help is not tried again.
+  const broken = gateHarness();
+  broken.bitbucket.diff = TOKEN_DIFF;
+  broken.bitbucket.files.set('ripple.yml', 'service: {}');
+  for (let hour = 0; hour < 5; hour += 1) {
+    await check(broken);
+    broken.clock.now = new Date(broken.clock.now.getTime() + 3_600_000);
+  }
+  assert.equal(broken.bitbucket.calls.diff, 1);
+});
+
+test('audit: a decision that counts but was never put on record is, by the next retry or the next merge check', async () => {
+  for (const repair of ['retry', 'merge check'] as const) {
+    for (const what of ['sign-off', 'override'] as const) {
+      const h = gateHarness();
+      await analysed(h, mplatOnly(1));
+      const decision = what === 'sign-off' ? signoff(MPLAT, 'mia') : riskDecision();
+      const type = what === 'sign-off' ? 'SIGNOFF_RECORDED' : 'RISK_ACCEPTED';
+      const append = h.store.appendAudit.bind(h.store);
+      h.store.appendAudit = async (event) => {
+        if (event.type === type) throw new Error('KVS: 429');
+        return append(event);
+      };
+      assert.equal((await decisionPost(h, decision)).status, 500, 'the caller learns that it has to try again');
+      const entries = () => h.store.audit.filter((event) => event.type === type);
+      assert.equal(entries().length, 0);
+      h.store.appendAudit = append;
+      // A retry is a new decision, at another time: what goes on record is the one that counts.
+      if (repair === 'retry') await decisionPost(h, what === 'sign-off' ? signoffFor({ spaceKey: MPLAT, signer: person('mia'), key: KEY, decidedAt: '2026-11-26T11:00:00.000Z' as IsoTimestamp }) : riskDecision());
+      if (repair === 'retry') assert.equal(entries().length, 1, `${what}: by the retry alone`);
+      for (let n = 0; n < 2; n += 1) assert.equal((await check(h)).status, 'PASSED');
+      const [entry, ...more] = entries();
+      assert.deepEqual([entry?.at, more.length], [AT, 0], `${what}, by ${repair}`);
+      assert.ok(entry !== undefined && auditSealHolds(entry, [TEST_KEY]));
+    }
+  }
+});
+
+test('audit: a merge is not let through while what it stands on cannot be put on record', async () => {
+  const h = gateHarness();
+  await analysed(h, mplatOnly(1));
+  const append = h.store.appendAudit.bind(h.store);
+  h.store.appendAudit = async (event) => {
+    if (event.type === 'SIGNOFF_RECORDED') throw new Error('KVS: 503');
+    return append(event);
+  };
+  await decisionPost(h, signoff(MPLAT, 'mia'));
+  await assert.rejects(check(h));
+});
+
+test('panel: says that Ripple will try again exactly if it will', async () => {
+  for (const [yml, diff, willRetry] of [['service: {}', TOKEN_DIFF, false], [RIPPLE_YML, null, true]] as const) {
+    const h = gateHarness();
+    h.bitbucket.files.set('ripple.yml', yml);
+    if (diff === null) h.bitbucket.getDiff = async () => err({ kind: 'UPSTREAM', message: 'HTTP 503' });
+    else h.bitbucket.diff = diff;
+    for (let n = 0; n < 5; n += 1) await check(h);
+    const panel = await getPanelView(h.deps, { pr: TEST_PR, viewer: person('alice').accountId });
+    assert.ok(panel.status === 'READY');
+    assert.deepEqual([panel.willRetry], [willRetry], yml);
+  }
 });

@@ -88,6 +88,10 @@ export async function redeem(deps: BrainDeps, request: PairRequest): Promise<Res
   // Single use: of two correct redemptions racing, only one claims the marker.
   if (!(await deps.store.claimOnce(BRAIN_STORAGE.pairingUsed(offer.id)))) return refuse('offer already used');
 
+  // The one it replaces is over before this one exists, and if it has become active meanwhile it stays.
+  const replaced = await deps.store.getPairing();
+  if (replaced?.status === 'ACTIVE') return refuse('already paired');
+  if (replaced !== null) await deps.store.claimOnce(BRAIN_STORAGE.pairingEnded(replaced.key.id));
   const key = pairedKey(offer.seed, offer.keyId, request.workspaceUuid);
   await deps.store.putPairing({ status: 'PENDING', key, workspaceUuid: request.workspaceUuid, gateUrl: request.gateUrl, pairedAt: null });
   await deps.store.deleteOffer();
@@ -111,7 +115,12 @@ export async function confirm(deps: BrainDeps, request: PairProofRequest): Promi
   const proofOk = sealMatches('pairing', { step: 'ping', workspaceUuid: record.workspaceUuid, nonce }, record.key, pinged.value.proof);
   if (!proofOk) return err('GATE_PROOF_WRONG');
 
-  await deps.store.putPairing({ ...record, status: 'ACTIVE', pairedAt: isoNow(deps.now()) });
+  // That answer may have taken its time, and whose it is. Since then the pairing may have been ended or
+  // replaced: then this one is over, and must not come back.
+  const current = await deps.store.getPairing();
+  const ended = (await deps.store.claimedAt(BRAIN_STORAGE.pairingEnded(record.key.id))) !== null;
+  if (ended || current === null || current.key.id !== record.key.id) return err('NOT_PAIRED');
+  if (current.status === 'PENDING') await deps.store.putPairing({ ...record, status: 'ACTIVE', pairedAt: isoNow(deps.now()) });
   await audit(deps.store, record.key, 'PAIRING_CONFIRMED', { keyId: record.key.id }, deps.now());
   return ok({ v: 'v1', proof: proofFor('confirm') });
 }
@@ -133,6 +142,7 @@ export async function unpair(deps: BrainDeps, force: boolean): Promise<Result<{ 
   if (!gateConfirmed && !force) {
     return err(answered.ok ? 'GATE_PROOF_WRONG' : 'GATE_UNREACHABLE');
   }
+  await deps.store.claimOnce(BRAIN_STORAGE.pairingEnded(record.key.id));
   await audit(deps.store, record.key, 'UNPAIRED', { keyId: record.key.id, gateConfirmed }, deps.now());
   await deps.store.deletePairing();
   await deps.store.deleteOffer();

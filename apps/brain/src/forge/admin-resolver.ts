@@ -1,15 +1,19 @@
 /**
  * `@forge/resolver` adapter for the Ripple admin page. Every method first checks that the viewer
- * holds Jira ADMINISTER (inside admin.ts, via the check built here). The viewer comes from the
- * Forge invocation, never from the payload.
+ * holds Jira ADMINISTER (inside admin.ts and agent-access.ts, via the check built here). The viewer
+ * comes from the Forge invocation, never from the payload.
  */
 import api, { route, webTrigger } from '@forge/api';
 import ResolverExport from '@forge/resolver';
-import { decodeValue, errorMessage } from '@ripple/contracts';
+import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripple/contracts';
 import { z } from 'zod';
 import { adminView, createCode, saveSettingsFromAdmin, unpairFromAdmin } from '../admin.ts';
-import type { AdminResolverApi, AdminView } from '../ui-contract.ts';
+import { agentAccess, issueAgentToken, revokeAgentToken, type AgentAccessDeps } from '../agent-access.ts';
+import { MCP_PATH } from '../mcp/protocol.ts';
+import type { BrainDeps } from '../ports.ts';
+import type { AdminResolverApi, AdminView, AgentAccessResolverApi, AgentAccessView } from '../ui-contract.ts';
 import { loadBrainDeps } from './deps.ts';
+import { tokenStore } from './token-store.ts';
 
 type ResolverClass = typeof ResolverExport;
 /**
@@ -21,6 +25,8 @@ const Resolver: ResolverClass = (ResolverExport as unknown as { readonly default
 
 /** The module key of Brain's own web trigger (manifest: webtrigger key `brain-api`). */
 const BRAIN_WEBTRIGGER_KEY = 'brain-api';
+/** The module key of the agent endpoint (manifest: webtrigger key `mcp-api`). */
+const MCP_WEBTRIGGER_KEY = 'mcp-api';
 
 const permissions = z.object({ permissions: z.object({ ADMINISTER: z.object({ havePermission: z.boolean() }) }) });
 
@@ -34,6 +40,21 @@ async function isAdministrator(): Promise<boolean> {
 }
 
 const unavailable = (message: string): AdminView => ({ status: 'UNAVAILABLE', message });
+const agentsUnavailable = (message: string): AgentAccessView => ({ status: 'UNAVAILABLE', message });
+
+const agentDeps = (brain: BrainDeps): AgentAccessDeps => ({
+  tokens: tokenStore,
+  brain,
+  endpoint: async () => `${(await webTrigger.getUrl(MCP_WEBTRIGGER_KEY)).replace(/\/+$/, '')}${MCP_PATH}`,
+});
+
+const invocation = z.object({ accountId: z.string() });
+
+/** The person a token will act for. Forge vouches for the context; the payload is never consulted. */
+function viewerOf(context: unknown): AccountId | null {
+  const decoded = decodeValue(invocation, context);
+  return decoded.ok ? parseAccountId(decoded.value.accountId) : null;
+}
 
 const resolver = new Resolver()
   .define<unknown, AdminResolverApi['getAdmin']['result']>('getAdmin', async () => {
@@ -75,6 +96,36 @@ const resolver = new Resolver()
     } catch (cause) {
       console.error('admin saveSettings failed', errorMessage(cause));
       return { ok: false, message: 'Ripple hit an internal error saving settings.', view: unavailable('Ripple hit an internal error.') };
+    }
+  })
+  .define<unknown, AgentAccessResolverApi['getAgentAccess']['result']>('getAgentAccess', async () => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return agentsUnavailable('Ripple could not read its configuration.');
+    try {
+      return await agentAccess(agentDeps(deps.value), isAdministrator);
+    } catch (cause) {
+      console.error('admin getAgentAccess failed', errorMessage(cause));
+      return agentsUnavailable('Ripple hit an internal error.');
+    }
+  })
+  .define<unknown, AgentAccessResolverApi['issueAgentToken']['result']>('issueAgentToken', async ({ context, payload }) => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return { ok: false, message: 'Ripple could not read its configuration.', token: null, view: agentsUnavailable('Ripple could not read its configuration.') };
+    try {
+      return await issueAgentToken(agentDeps(deps.value), isAdministrator, viewerOf(context), payload);
+    } catch (cause) {
+      console.error('admin issueAgentToken failed', errorMessage(cause));
+      return { ok: false, message: 'Ripple hit an internal error creating the token.', token: null, view: agentsUnavailable('Ripple hit an internal error.') };
+    }
+  })
+  .define<unknown, AgentAccessResolverApi['revokeAgentToken']['result']>('revokeAgentToken', async ({ context, payload }) => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return { ok: false, message: 'Ripple could not read its configuration.', view: agentsUnavailable('Ripple could not read its configuration.') };
+    try {
+      return await revokeAgentToken(agentDeps(deps.value), isAdministrator, viewerOf(context), payload);
+    } catch (cause) {
+      console.error('admin revokeAgentToken failed', errorMessage(cause));
+      return { ok: false, message: 'Ripple hit an internal error revoking the token.', view: agentsUnavailable('Ripple hit an internal error.') };
     }
   });
 

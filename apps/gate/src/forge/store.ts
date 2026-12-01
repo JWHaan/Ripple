@@ -1,12 +1,13 @@
 /** Forge KVS adapter. Values are only ever written by this app, so reads are trusted; integrity is checked by seals and attestations. */
 import { kvs } from '@forge/kvs';
-import { isoNow, type AnalysisKey, type PrRef, type SpaceKey } from '@ripple/contracts';
+import { claimPeriods, isoNow, stableJson, type AnalysisKey, type PrRef, type SpaceKey } from '@ripple/contracts';
 import type { GateStore, PairingStore } from '../ports.ts';
 import { hasVerdict, approvalsOf, withSignoffs } from '../state.ts';
 import { signoffSlotLimit, type StoredSignoff } from '../signoffs.ts';
 import {
   DISPATCH_CLAIM_TTL_SECONDS,
   GATE_STORAGE,
+  PENDING_STALE_MS,
   type AuditEvent,
   type DestinationBinding,
   type DispatchClaim,
@@ -54,8 +55,10 @@ export const store: GateStore = {
       await kvs.set(slotKey, signoff, { keyPolicy: 'FAIL_IF_EXISTS' });
       return true;
     } catch (cause) {
-      // FAIL_IF_EXISTS surfaces as an API error; only treat it as "taken" if the slot really holds something.
-      if ((await kvs.get<SignoffRecord>(slotKey)) !== undefined) return false;
+      // FAIL_IF_EXISTS surfaces as an API error, and so does an answer that got lost: only the slot
+      // itself says whether it holds this very sign-off, another one, or nothing.
+      const stored = await kvs.get<SignoffRecord>(slotKey);
+      if (stored !== undefined) return stableJson(stored) === stableJson(signoff);
       throw cause;
     }
   },
@@ -72,21 +75,35 @@ export const store: GateStore = {
       throw cause;
     }
   },
+  async getDestination(key: AnalysisKey): Promise<string | null> {
+    return (await kvs.get<DestinationBinding>(GATE_STORAGE.destination(key)))?.branch ?? null;
+  },
   async claimDispatch(key: AnalysisKey, attempt: number): Promise<boolean> {
-    const claimKey = GATE_STORAGE.claim(key, attempt);
-    const claim: DispatchClaim = { attempt, claimedAt: isoNow(new Date()) };
-    try {
-      await kvs.set(claimKey, claim, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: DISPATCH_CLAIM_TTL_SECONDS, unit: 'SECONDS' } });
-      return true;
-    } catch (cause) {
-      // FAIL_IF_EXISTS surfaces as an API error; only treat it as "lost" if the claim is really there.
-      if ((await kvs.get<DispatchClaim>(claimKey)) !== undefined) return false;
-      throw cause;
+    const now = new Date();
+    const claim: DispatchClaim = { attempt, claimedAt: isoNow(now) };
+    // Two callers less than a period apart share at least one name. Names never come back, because
+    // Forge may keep counting an expired one as taken for two days.
+    for (const period of claimPeriods(now.getTime(), PENDING_STALE_MS)) {
+      const claimKey = GATE_STORAGE.claim(key, attempt, period);
+      try {
+        await kvs.set(claimKey, claim, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: DISPATCH_CLAIM_TTL_SECONDS * 2, unit: 'SECONDS' } });
+      } catch (cause) {
+        // FAIL_IF_EXISTS surfaces as an API error; only treat it as "lost" if the claim is really there.
+        if ((await kvs.get<DispatchClaim>(claimKey)) !== undefined) return false;
+        throw cause;
+      }
     }
+    return true;
   },
   async appendAudit(event: AuditEvent): Promise<void> {
     // Write-once: an audit event is never overwritten, so a seal cannot be replaced.
-    await kvs.set(GATE_STORAGE.audit(event), event, { keyPolicy: 'FAIL_IF_EXISTS' });
+    const key = GATE_STORAGE.audit(event);
+    try {
+      await kvs.set(key, event, { keyPolicy: 'FAIL_IF_EXISTS' });
+    } catch (cause) {
+      const stored = await kvs.get<AuditEvent>(key);
+      if (stored === undefined || stableJson(stored) !== stableJson(event)) throw cause;
+    }
   },
 };
 

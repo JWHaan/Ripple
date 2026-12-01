@@ -9,6 +9,7 @@ import {
   ok,
   parseConnectionString,
   sealMatches,
+  sealOf,
   signRequest,
   type SigningKey,
   type WebTriggerRequestShape,
@@ -194,6 +195,73 @@ test('confirm: Brain goes ACTIVE only after Gate proves the pairing; a wrong pro
   assert.equal(h.store.pairingRecord?.status, 'ACTIVE');
   const proof = JSON.parse(answered.body).proof as string;
   assert.equal(sealMatches('pairing', { step: 'confirm', workspaceUuid: TEST_WS, nonce: CONFIRM.nonce }, key, proof), true);
+});
+
+test('confirm: one that Gate answers late neither replaces the pairing that came meanwhile nor brings back one that was ended', async () => {
+  for (const meanwhile of ['unpaired', 'replaced', 'replaced and active', 'unpaired and replaced'] as const) {
+    const { h, key } = await pendingHarness();
+    const late = { ...h.deps };
+    let answer = (): void => {};
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    // Whoever is asked to prove the pairing decides how long that takes.
+    h.gate.ping = async ({ workspaceUuid, nonce }) => {
+      await waiting;
+      return ok({ v: 'v1', proof: sealOf('pairing', { step: 'ping', workspaceUuid, nonce }, key) });
+    };
+    const slow = handleBrainRequest(late, signed(h, BRAIN_ROUTES.pairConfirm, CONFIRM, key));
+    await new Promise((resolve) => setImmediate(resolve));
+    if (meanwhile.startsWith('unpaired')) assert.ok((await unpair(h.deps, true)).ok);
+    if (meanwhile.includes('replaced')) {
+      const offer = await issue(h);
+      assert.equal((await handleBrainRequest(h.deps, pairRequest(redeemBody(offer.code)))).statusCode, 200, meanwhile);
+    }
+    if (meanwhile.endsWith('active')) h.store.pairingRecord = { ...h.store.pairingRecord, status: 'ACTIVE', pairedAt: '2026-11-26T10:00:00.000Z' } as typeof h.store.pairingRecord;
+    const before = h.store.pairingRecord;
+    // The marker alone has to do where the record could look the same again, and the record where there is no marker.
+    assert.notEqual(before?.key.id, key.id);
+    answer();
+    assert.equal((await slow).statusCode === 200, false, meanwhile);
+    assert.deepEqual(h.store.pairingRecord, before, meanwhile);
+  }
+});
+
+test('confirm: the pairing it read and the marker that ended it are each enough to refuse it', async () => {
+  for (const sign of ['the record is another', 'the marker is there', 'the record is gone'] as const) {
+    const { h, key } = await pendingHarness();
+    h.gate.ping = async ({ workspaceUuid, nonce }) => {
+      // Whoever ends a pairing leaves both. Here only one of the two has been written yet.
+      if (sign === 'the record is another') h.store.pairingRecord = { ...h.store.pairingRecord, key: { ...key, id: 'another' } } as typeof h.store.pairingRecord;
+      if (sign === 'the record is gone') h.store.pairingRecord = null;
+      if (sign === 'the marker is there') await h.store.claimOnce(BRAIN_STORAGE.pairingEnded(key.id));
+      return ok({ v: 'v1', proof: sealOf('pairing', { step: 'ping', workspaceUuid, nonce }, key) });
+    };
+    const response = await handleBrainRequest(h.deps, signed(h, BRAIN_ROUTES.pairConfirm, CONFIRM, key));
+    assert.notEqual(response.statusCode, 200, sign);
+    assert.notEqual(h.store.pairingRecord?.status, 'ACTIVE', sign);
+  }
+});
+
+test('ending: unpairing and replacing a pairing both leave the marker, under its key', async () => {
+  const gone = await pendingHarness();
+  assert.ok((await unpair(gone.h.deps, true)).ok);
+  assert.notEqual(await gone.h.store.claimedAt(BRAIN_STORAGE.pairingEnded(gone.key.id)), null);
+  const replaced = await pendingHarness();
+  const offer = await issue(replaced.h);
+  assert.equal((await handleBrainRequest(replaced.h.deps, pairRequest(redeemBody(offer.code)))).statusCode, 200);
+  assert.notEqual(await replaced.h.store.claimedAt(BRAIN_STORAGE.pairingEnded(replaced.key.id)), null);
+});
+
+test('redeem: a code does not replace a pairing that became ACTIVE while it was being checked', async () => {
+  const { h } = await pendingHarness();
+  const offer = await issue(h);
+  const claimOnce = h.store.claimOnce.bind(h.store);
+  h.store.claimOnce = async (name) => {
+    if (name.startsWith('pairing-used:')) h.store.pairingRecord = { ...h.store.pairingRecord, status: 'ACTIVE', pairedAt: '2026-11-26T10:00:00.000Z' } as typeof h.store.pairingRecord;
+    return claimOnce(name);
+  };
+  const before = h.store.pairingRecord?.key.id;
+  assert.equal((await handleBrainRequest(h.deps, pairRequest(redeemBody(offer.code)))).statusCode, 403);
+  assert.deepEqual([h.store.pairingRecord?.key.id, h.store.pairingRecord?.status], [before, 'ACTIVE']);
 });
 
 test('confirm: Gate unreachable is reported and nothing becomes ACTIVE', async () => {

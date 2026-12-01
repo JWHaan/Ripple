@@ -12,7 +12,9 @@ import type {
   AnalyzeRequest,
   AnalyzeResponse,
   CallError,
+  CommitSha,
   PrRef,
+  RepoUuid,
   Result,
   SigningKey,
   SpaceKey,
@@ -36,6 +38,8 @@ export interface GateStore {
   writeSignoffSlot(key: AnalysisKey, spaceKey: SpaceKey, slot: number, signoff: SignoffRecord): Promise<boolean>;
   /** Binds a head to the destination branch it was first analysed against; returns the bound branch. */
   bindDestination(key: AnalysisKey, branch: string): Promise<string>;
+  /** The branch a head is bound to; null when it is not yet. */
+  getDestination(key: AnalysisKey): Promise<string | null>;
   /**
    * Atomically claims the right to send analysis `attempt` for `key` to Brain. Exactly one
    * concurrent caller gets `true`. Claims expire after DISPATCH_CLAIM_TTL_SECONDS, so a
@@ -67,15 +71,39 @@ export interface Contributors {
   readonly names: readonly string[];
 }
 
+/** A repository, for reads that concern no particular pull request. */
+export type RepoRef = Pick<PrRef, 'workspaceUuid' | 'repoUuid'>;
+
+/**
+ * A repository found by its slug. `workspaceUuid` is the workspace that answered, which callers
+ * must check: Bitbucket is lenient about the one it was asked for.
+ */
+export interface RepositoryFacts extends RepoRef {
+  readonly workspaceSlug: string;
+  /** `{workspace-slug}/{repo-slug}` */
+  readonly fullName: string;
+  /** null when the repository has no main branch. */
+  readonly mainBranch: string | null;
+}
+
 export interface BitbucketPort {
   /** Live PR state with the head resolved to a full 40-character SHA. */
   getPullRequest(pr: PrRef): Promise<Result<PullRequestSnapshot, BitbucketError>>;
   /** Unified diff of exactly `snapshot.headSha` against the destination. */
   getDiff(snapshot: PullRequestSnapshot): Promise<Result<string, BitbucketError>>;
   /** File content at a commit (full or abbreviated hash); `null` when the file does not exist there. */
-  getFile(pr: PrRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>>;
+  getFile(repo: RepoRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>>;
+  /** Whether this commit or any before it changed the file, whether or not it still exists. */
+  everTouched(repo: RepoRef, commit: CommitSha, path: string): Promise<Result<boolean, BitbucketError>>;
   /** Every commit author and co-author of the pull request. Fails closed: an incomplete list cannot exclude anyone. */
   getContributors(snapshot: PullRequestSnapshot): Promise<Result<Contributors, BitbucketError>>;
+  /** Looks a slug up in one workspace. NOT_FOUND or FORBIDDEN = it does not exist, as far as this app can tell. */
+  findRepository(workspaceUuid: WorkspaceUuid, repoSlug: string): Promise<Result<RepositoryFacts, BitbucketError>>;
+  /**
+   * Full SHA at the tip of a branch. Files are then read at that SHA: Bitbucket cannot read a file
+   * by branch name when the name has a slash in it.
+   */
+  branchHead(workspaceUuid: WorkspaceUuid, repoUuid: RepoUuid, branch: string): Promise<Result<CommitSha, BitbucketError>>;
 }
 
 export interface BrainClient {

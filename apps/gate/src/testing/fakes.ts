@@ -8,6 +8,7 @@ import {
   parseRepoUuid,
   parseWorkspaceUuid,
   prKeyString,
+  stableJson,
   type AcceptRiskRequest,
   type AcceptRiskResponse,
   type SignoffRequest,
@@ -18,14 +19,16 @@ import {
   type CallError,
   type CommitSha,
   type PrRef,
+  type RepoUuid,
   type Result,
   type SigningKey,
   type SpaceKey,
+  type WorkspaceUuid,
 } from '@ripple/contracts';
-import type { BitbucketError, BitbucketPort, BrainClient, Contributors, GateDeps, GateStore, PairingStore } from '../ports.ts';
+import type { BitbucketError, BitbucketPort, BrainClient, Contributors, GateDeps, GateStore, PairingStore, RepoRef, RepositoryFacts } from '../ports.ts';
 import { signoffSlotLimit, type StoredSignoff } from '../signoffs.ts';
 import { approvalsOf, hasVerdict, withSignoffs } from '../state.ts';
-import type { AuditEvent, GateRecord, PairingRecord, PrPointer, PullRequestSnapshot, SignoffRecord } from '../types.ts';
+import { GATE_STORAGE, type AuditEvent, type GateRecord, type PairingRecord, type PrPointer, type PullRequestSnapshot, type SignoffRecord } from '../types.ts';
 
 function must<T>(value: T | null): T {
   if (value === null) throw new Error('invalid test fixture value');
@@ -39,6 +42,8 @@ export const TEST_PR: PrRef = {
 };
 export const SHA_A: CommitSha = must(parseCommitSha('a'.repeat(40)));
 export const SHA_B: CommitSha = must(parseCommitSha('b'.repeat(40)));
+/** Tip of the main branch. Differs from the destination commit a pull request reports. */
+export const SHA_MAIN: CommitSha = must(parseCommitSha('d'.repeat(40)));
 export const TEST_KEY: SigningKey = { id: 'test', secret: 'k'.repeat(64) };
 /** A second, different key: what a re-keyed or foreign pairing would hold. */
 export const OTHER_KEY: SigningKey = { id: 'other', secret: 'o'.repeat(64) };
@@ -104,6 +109,9 @@ export class MemoryGateStore implements GateStore {
     this.destinations.set(analysisKeyString(key), bound);
     return bound;
   }
+  async getDestination(key: AnalysisKey): Promise<string | null> {
+    return this.destinations.get(analysisKeyString(key)) ?? null;
+  }
   async claimDispatch(key: AnalysisKey, attempt: number): Promise<boolean> {
     const claimKey = `${analysisKeyString(key)}:${attempt}`;
     if (this.claims.has(claimKey)) return false;
@@ -111,7 +119,10 @@ export class MemoryGateStore implements GateStore {
     return true;
   }
   async appendAudit(event: AuditEvent): Promise<void> {
-    this.audit.push(event);
+    // As in Forge: one entry per identity, written once. The same entry again changes nothing.
+    const known = this.audit.find((entry) => GATE_STORAGE.audit(entry) === GATE_STORAGE.audit(event));
+    if (known === undefined) this.audit.push(event);
+    else if (stableJson(known) !== stableJson(event)) throw new Error('KEY_ALREADY_EXISTS');
   }
 }
 
@@ -146,7 +157,10 @@ export class FakeBitbucket implements BitbucketPort {
   authorAccountId: PullRequestSnapshot['descriptor']['authorAccountId'] = null;
   /** What the contributors lookup answers. Set to an error to simulate a failed or incomplete read. */
   contributors: Result<Contributors, BitbucketError> = ok({ accountIds: [], names: [] });
-  calls = { pullRequest: 0, diff: 0, file: 0, contributors: 0 };
+  /** The only repository there is, found by the slug in its full name. */
+  repository: RepositoryFacts = { workspaceUuid: TEST_PR.workspaceUuid, repoUuid: TEST_PR.repoUuid, workspaceSlug: 'acme', fullName: 'acme/auth-service', mainBranch: 'main' };
+  readonly branches = new Map<string, CommitSha>([['main', SHA_MAIN]]);
+  calls = { pullRequest: 0, diff: 0, file: 0, history: 0, contributors: 0, repository: 0, branch: 0 };
 
   snapshot(pr: PrRef): PullRequestSnapshot {
     return {
@@ -173,15 +187,33 @@ export class FakeBitbucket implements BitbucketPort {
     this.calls.diff += 1;
     return this.failure === null ? ok(this.diff) : err(this.failure);
   }
-  async getFile(_pr: PrRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>> {
+  async getFile(_repo: RepoRef, commit: string, path: string): Promise<Result<string | null, BitbucketError>> {
     this.calls.file += 1;
     if (this.failure !== null) return err(this.failure);
     // `path` alone = present at every commit; `commit:path` = present at that commit only.
     return ok(this.files.get(`${commit}:${path}`) ?? this.files.get(path) ?? null);
   }
+  /** Files that the history knows. */
+  readonly history = new Set<string>();
+  async everTouched(_repo: RepoRef, _commit: CommitSha, path: string): Promise<Result<boolean, BitbucketError>> {
+    this.calls.history += 1;
+    return this.failure === null ? ok(this.history.has(path)) : err(this.failure);
+  }
   async getContributors(): Promise<Result<Contributors, BitbucketError>> {
     this.calls.contributors += 1;
     return this.contributors;
+  }
+  async findRepository(_workspaceUuid: WorkspaceUuid, repoSlug: string): Promise<Result<RepositoryFacts, BitbucketError>> {
+    this.calls.repository += 1;
+    if (this.failure !== null) return err(this.failure);
+    const known = this.repository.fullName.endsWith(`/${repoSlug.toLowerCase()}`);
+    return known ? ok(this.repository) : err({ kind: 'NOT_FOUND', message: 'find repository: HTTP 404' });
+  }
+  async branchHead(_workspaceUuid: WorkspaceUuid, _repoUuid: RepoUuid, branch: string): Promise<Result<CommitSha, BitbucketError>> {
+    this.calls.branch += 1;
+    if (this.failure !== null) return err(this.failure);
+    const head = this.branches.get(branch);
+    return head === undefined ? err({ kind: 'NOT_FOUND', message: 'read branch: HTTP 404' }) : ok(head);
   }
 }
 
@@ -235,7 +267,7 @@ export const TOKEN_DIFF = [
   'diff --git a/src/auth/token.ts b/src/auth/token.ts',
   '--- a/src/auth/token.ts',
   '+++ b/src/auth/token.ts',
-  '@@ -10,3 +10,3 @@',
+  '@@ -10 +10 @@',
   "-  return jwt.sign({ sub: user.id }, key, { expiresIn: '1h' });",
   "+  return jwt.sign({ sub: user.id, tenant: user.tenantId }, key, { expiresIn: '15m' });",
   '',
