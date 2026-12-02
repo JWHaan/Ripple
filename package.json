@@ -14,16 +14,18 @@
     "build": "tsc -b packages/contracts",
     "typecheck": "npm run build && tsc -p packages/contracts/tsconfig.test.json && tsc -p apps/gate && tsc -p apps/brain && tsc -p apps/gate/src/settings-ui && tsc -p apps/brain/src/ui && tsc -p tests && svelte-check --tsconfig ./apps/gate/src/frontend/tsconfig.json --fail-on-warnings --output machine",
     "test": "node --test \"packages/contracts/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"tests/**/*.test.ts\"",
+    "test:verification": "vitest run --config tests/verification/vitest.config.ts",
     "check:no-any": "! rg -n --glob '*.ts' --glob '*.tsx' --glob '*.svelte' --glob '!**/dist/**' --glob '!**/node_modules/**' '(:|<|,|\\bas)\\s*any\\b|\\bany\\[\\]' packages apps tests",
     "check:scopes": "node scripts/check-scope-boundary.mjs",
-    "verify": "npm run typecheck && npm test && npm run check:no-any && npm run check:scopes && npm run bundle",
+    "verify": "npm run typecheck && npm test && npm run test:verification && npm run check:no-any && npm run check:scopes && npm run bundle",
     "bundle": "node scripts/build-app.mjs gate && node scripts/build-app.mjs brain"
   },
   "devDependencies": {
     "@forge/cli": "15.1.0",
     "@types/node": "24.19.2",
     "esbuild": "0.28.2",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   },
   "type": "module"
 }

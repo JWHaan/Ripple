@@ -5,6 +5,8 @@ import {
   apiError,
   attestationHolds,
   authenticate,
+  canonicalDecisionProblem,
+  canonicalVerdictProblem,
   decisionPushRequestSchema,
   decodeJson,
   errorMessage,
@@ -37,11 +39,36 @@ const inWorkspace = (deps: GateDeps, workspaceUuid: WorkspaceUuid): boolean => w
 
 const WRONG_WORKSPACE = 'request names a different workspace than this gate is paired with';
 
+/**
+ * The attested payload exactly as it arrived, before the decoder lower-cases or unwraps anything.
+ * Undefined when the body is not JSON or names no such object: the decoder reports that as malformed.
+ */
+function pushed(body: string, name: 'decision' | 'verdict'): object | undefined {
+  try {
+    const raw: unknown = JSON.parse(body);
+    const value = typeof raw === 'object' && raw !== null ? (raw as { readonly [field: string]: unknown })[name] : undefined;
+    return typeof value === 'object' && value !== null ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A second spelling of an attestation is refused, never repaired: verification fails closed. */
+function nonCanonical(what: 'decision' | 'verdict', problem: string): WebTriggerResponseShape {
+  console.log(`${what} refused: attestation payload is not in canonical form (${problem})`);
+  return apiError('INVALID_ATTESTATION_CANONICAL_FORM', problem);
+}
+
 async function storeVerdict(deps: GateDeps, body: string): Promise<WebTriggerResponseShape> {
+  const raw = pushed(body, 'verdict');
+  const before = raw === undefined ? null : canonicalVerdictProblem(raw);
+  if (before !== null) return nonCanonical('verdict', before);
   const decoded = decodeJson(verdictPushRequestSchema, body);
   if (!decoded.ok) return apiError('MALFORMED_PAYLOAD', decoded.error.message);
 
   const { verdict } = decoded.value;
+  const after = canonicalVerdictProblem(raw, verdict);
+  if (after !== null) return nonCanonical('verdict', after);
   if (!inWorkspace(deps, verdict.key.workspaceUuid)) return apiError('UNAUTHENTICATED', WRONG_WORKSPACE);
   const { headSha, ...pr } = verdict.key;
   const reply = (outcome: VerdictPushResponse['outcome']) =>
@@ -77,6 +104,9 @@ async function storeVerdict(deps: GateDeps, body: string): Promise<WebTriggerRes
 }
 
 async function storeDecision(deps: GateDeps, body: string): Promise<WebTriggerResponseShape> {
+  const raw = pushed(body, 'decision');
+  const problem = raw === undefined ? null : canonicalDecisionProblem(raw);
+  if (problem !== null) return nonCanonical('decision', problem);
   const decoded = decodeJson(decisionPushRequestSchema, body);
   if (!decoded.ok) return apiError('MALFORMED_PAYLOAD', decoded.error.message);
   const { decision } = decoded.value;
