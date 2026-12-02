@@ -34,6 +34,5 @@ fixed**; then make it an ordinary test and delete its row. Errors in its setup f
 | V1 | A breaking change in a file the declared one only re-exports reaches nobody, and merges unasked. Declaring the directory avoids it | a file-level path in `ripple.yml` | design limit |
 | V2 | A private change in a contract file blocks (safe side) | nothing | design limit |
 | V4 | Signatures count again if the branch is forced back to the signed commit | push access | documented in the main README |
-| V5 | Gate checks an attestation's MAC, not whether its signer is on the attested roster or an author | the pairing secret | defence in depth |
 | V7 | Racing events can leave the head pointer on an older commit until the next event or merge check. A merge is never permitted by it | bad timing | liveness |
 | V8 | A signature keeps counting after its signer leaves the team | nothing | policy decision |

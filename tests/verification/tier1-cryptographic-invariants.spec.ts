@@ -303,11 +303,14 @@ describe('1.3 principal poisoning and self-sign denial', () => {
   });
 
   // Needs the pairing secret, so this is about a faulty or compromised Brain, not about agents.
-  knownGap('RIPPLE-V5', 'Gate itself refuses an attested sign-off by somebody outside the attested roster', async () => {
+  test('RIPPLE-V5: Gate itself refuses an attested sign-off by somebody outside the attested roster', async () => {
     const w = await world();
     await w.push(sha('a'));
-    for (const spaceKey of ['BILLING', 'PORTAL']) await w.pushDecision(signoffDecision(keyFor(sha('a')), OUTSIDER, spaceKey));
-    return (await w.merge()) === 'MERGE_BLOCKED';
+    for (const spaceKey of ['BILLING', 'PORTAL']) {
+      const answer = await w.pushDecision(signoffDecision(keyFor(sha('a')), OUTSIDER, spaceKey));
+      expect([answer.status, answer.body.error?.code], spaceKey).toEqual([403, 'ATTESTATION_SIGNER_UNAUTHORIZED']);
+    }
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
   });
 });
 

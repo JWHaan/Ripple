@@ -211,3 +211,21 @@ export function applyRisk(record: GateRecord, decision: RiskDecision): RiskEffec
     },
   };
 }
+
+/**
+ * RIPPLE-V5. Why this attested sign-off does not give its signer authority over its space, or null
+ * when it does. A valid MAC proves Brain made the decision, not that Brain was right to: Gate checks
+ * it against the verdict Brain attested for the same commit, whose roster is built from the
+ * destination branch's ripple.yml. Only a member of that space's VERIFIED roster, signing as one,
+ * may count. A space the verdict does not require, or whose roster is DEGRADED, has no such member.
+ */
+export function signerUnauthorized(verdict: CompleteVerdict, signoff: Pick<SignoffRecord, 'spaceKey' | 'signer' | 'authorization'>): string | null {
+  const requirement = verdict.signoffRequirements.find((entry) => entry.spaceKey === signoff.spaceKey);
+  if (requirement === undefined) return `${signoff.spaceKey} is not a space this commit needs sign-off from`;
+  if (requirement.roster.status !== 'VERIFIED') return `ownership of ${signoff.spaceKey} is unverified, so nobody may sign for it`;
+  if (signoff.authorization !== 'ROSTER_MEMBER') return `${signoff.signer.accountId} signed ${signoff.spaceKey} with an authorization Gate does not recognise`;
+  if (!requirement.roster.members.some((member) => member.accountId === signoff.signer.accountId)) {
+    return `${signoff.signer.accountId} is not on the attested roster of ${signoff.spaceKey}`;
+  }
+  return null;
+}

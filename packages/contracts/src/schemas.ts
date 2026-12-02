@@ -351,6 +351,7 @@ export const apiErrorResponseSchema: z.ZodType<ApiErrorResponse> = z.object({
       'UNSUPPORTED_VERSION',
       'MALFORMED_PAYLOAD',
       'INVALID_ATTESTATION_CANONICAL_FORM',
+      'ATTESTATION_SIGNER_UNAUTHORIZED',
       'UNKNOWN_ROUTE',
       'METHOD_NOT_ALLOWED',
       'ANALYSIS_NOT_FOUND',

@@ -21,7 +21,7 @@ import { handlePullRequestEvent } from './pr-hook.ts';
 import { parseRippleYml } from './ripple-yml.ts';
 import { requestAcceptRisk, requestSignoff } from './actions.ts';
 import { handleGateRequest } from './router.ts';
-import { DESTINATION_COMMIT, RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness, type GateHarness } from './testing/fakes.ts';
+import { DESTINATION_COMMIT, RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness, rostered, type GateHarness } from './testing/fakes.ts';
 import { GATE_STORAGE, MERGE_OUTCOME, PENDING_STALE_MS, type GateState, type MergeCheckEvent, type PullRequestEvent } from './types.ts';
 
 const wrapped = { workspace: { uuid: `{${TEST_PR.workspaceUuid}}` }, repository: { uuid: `{${TEST_PR.repoUuid}}` } };
@@ -35,7 +35,7 @@ const prEvent = {
 function verdict(name: 'verdict-complete' | 'verdict-failed', headSha = SHA_A): Verdict {
   const decoded = decodeJson(verdictSchema, fixtureText(name));
   assert.ok(decoded.ok);
-  return { ...decoded.value, key: { ...decoded.value.key, headSha } };
+  return rostered({ ...decoded.value, key: { ...decoded.value.key, headSha } });
 }
 
 function push(h: GateHarness, v: Verdict, signedWith = TEST_KEY): Promise<{ statusCode: number; body: string }> {
@@ -399,7 +399,8 @@ async function blocked(): Promise<GateHarness> {
   const h = gateHarness();
   sensitive(h);
   await handlePullRequestEvent(h.deps, prEvent);
-  await push(h, verdict('verdict-complete'));
+  // MOB is DEGRADED in the fixture; these tests sign it, so its roster is verified here.
+  await push(h, rostered(verdict('verdict-complete'), ['MOB']));
   return h;
 }
 

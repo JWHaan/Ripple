@@ -29,7 +29,7 @@ import { appendAudit, auditException, auditSignoff, logLabel } from './intake.ts
 import { pairingProof } from './pairing.ts';
 import type { GateDeps } from './ports.ts';
 import { countedEntries, recordSignoff, signoffSlotLimit } from './signoffs.ts';
-import { applyRisk, applyVerdict, awaitsVerdict, approvalsOf, hasVerdict, signoffEligible } from './state.ts';
+import { applyRisk, applyVerdict, awaitsVerdict, approvalsOf, hasVerdict, signerUnauthorized, signoffEligible } from './state.ts';
 import type { GateRecord, SignoffRecord } from './types.ts';
 
 const KEYED_STATES = new Set<GateRecord['state']>(['SIGNOFF_REQUIRED', 'CLEARED', 'RISK_ACCEPTED']);
@@ -134,6 +134,12 @@ async function storeDecision(deps: GateDeps, body: string): Promise<WebTriggerRe
     if (!signoffEligible(record, decision.spaceKey) || !hasVerdict(record)) {
       console.log(`decision SIGNOFF for ${label} refused: gate is ${record.state}`);
       return reply({ ...keyed, outcome: 'WRONG_STATE' });
+    }
+    // RIPPLE-V5: a MAC that holds is not authority. The signer must be on the roster attested for this space.
+    const unauthorized = signerUnauthorized(record.verdict, decision);
+    if (unauthorized !== null) {
+      console.log(`decision SIGNOFF for ${label} (${decision.spaceKey}) refused: ATTESTATION_SIGNER_UNAUTHORIZED: ${unauthorized}`);
+      return apiError('ATTESTATION_SIGNER_UNAUTHORIZED', unauthorized);
     }
     const requirement = record.verdict.signoffRequirements.find((entry) => entry.spaceKey === decision.spaceKey);
     const approvals = requirement === undefined ? 1 : approvalsOf(requirement);

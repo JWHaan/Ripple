@@ -13,7 +13,7 @@ import { appendAudit, auditDecisions, evaluateHead } from './intake.ts';
 import { prRefFromEvent } from './pr-hook.ts';
 import { signoffAttested, exceptionAttested } from './seals.ts';
 import type { GateDeps } from './ports.ts';
-import { approvalsOf, outstandingSpaceKeys, satisfied } from './state.ts';
+import { approvalsOf, outstandingSpaceKeys, satisfied, signerUnauthorized } from './state.ts';
 import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse } from './types.ts';
 
 export type MergeCheckStatus = 'PASSED' | 'FAILED' | 'INELIGIBLE';
@@ -53,7 +53,8 @@ export function outstandingSpaces(record: Pending): string[] {
 
 /**
  * Re-verifies everything the record counts. Sign-offs and the accepted risk are checked against
- * the attestation Brain made for them, and a CLEARED record must still match its approval counts.
+ * the attestation Brain made for them, every signer against the roster the verdict attests for
+ * their space, and a CLEARED record must still match its approval counts.
  * Returns the reason to block, or null when the record is what it claims to be.
  */
 export function integrityFailure(record: GateRecord, keys: readonly SigningKey[], live: AnalysisKey): string | null {
@@ -70,6 +71,11 @@ export function integrityFailure(record: GateRecord, keys: readonly SigningKey[]
     const bad = record.signoffs.find((signoff) => !signoffAttested(key, signoff, keys));
     if (bad !== undefined) {
       return `BLOCKED: ATTESTATION_INVALID: the sign-off for ${bad.spaceKey} does not match the decision Ripple recorded for this commit.`;
+    }
+    // RIPPLE-V5: each counted signer must also hold authority over their space under the attested verdict.
+    for (const signoff of record.signoffs) {
+      const unauthorized = signerUnauthorized(record.verdict, signoff);
+      if (unauthorized !== null) return `BLOCKED: ATTESTATION_SIGNER_UNAUTHORIZED: ${unauthorized}. That sign-off does not count.`;
     }
   }
   if (record.state === 'CLEARED' && !satisfied(record.verdict, record.signoffs)) {

@@ -5,7 +5,7 @@ import { GATE_ROUTES, attest, attestVerdict, decodeJson, factsOf, sealOf, signRe
 import { fixtureText } from '@ripple/contracts/fixtures';
 import { evaluateMergeCheck } from './merge-check.ts';
 import { handleGateRequest } from './router.ts';
-import { RIPPLE_YML, SHA_A, TEST_KEY, TEST_PR, TOKEN_DIFF, gateHarness, type GateHarness } from './testing/fakes.ts';
+import { RIPPLE_YML, SHA_A, TEST_KEY, TEST_PR, TOKEN_DIFF, gateHarness, rostered, type GateHarness } from './testing/fakes.ts';
 import type { MergeCheckEvent } from './types.ts';
 
 const checkEvent: MergeCheckEvent = {
@@ -34,7 +34,7 @@ async function awaiting() {
 
 const decoded = decodeJson(verdictSchema, fixtureText('verdict-complete'));
 assert.ok(decoded.ok);
-const VERDICT = attestVerdict({ ...decoded.value, key: KEY }, TEST_KEY);
+const VERDICT = attestVerdict(rostered({ ...decoded.value, key: KEY }), TEST_KEY);
 
 async function blocked() {
   const h = await awaiting();

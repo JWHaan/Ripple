@@ -3,6 +3,7 @@ import {
   analysisKeyString,
   err,
   ok,
+  parseAccountId,
   parseCommitSha,
   parseIsoTimestamp,
   parseRepoUuid,
@@ -18,6 +19,9 @@ import {
   type AnalyzeResponse,
   type CallError,
   type CommitSha,
+  type RosterMember,
+  type SignoffRequirement,
+  type Verdict,
   type PrRef,
   type RepoUuid,
   type Result,
@@ -286,3 +290,25 @@ export const TYPO_DIFF = [
 export const DESTINATION_COMMIT = 'c0ffee000000';
 
 export const RIPPLE_YML = ['service:', '  id: auth-service', '  jiraSpaceKey: PLAT', 'downstream: [MPLAT, MOB]', ''].join('\n');
+
+/** Everyone the Gate tests sign as. Mallory, the stranger, the author and the officer are left out on purpose. */
+export const TEST_SIGNER_NAMES = ['lead', 'alice', 'bob', 'mia', 'mo', 'mob-lead', 'one', 'pat', 'x', 'a', 'first', 'second'] as const;
+export const testSigner = (name: string): RosterMember => ({ accountId: must(parseAccountId(`712020:${name}`)), displayName: name });
+
+/**
+ * RIPPLE-V5: Gate counts a sign-off only from someone on the roster the verdict attests for that
+ * space, so a test verdict must name its signers. Adds them to every VERIFIED roster; `verify` also
+ * turns the named DEGRADED spaces VERIFIED, for tests that sign spaces the fixture leaves unverified.
+ */
+export function rostered<V extends Verdict>(verdict: V, verify: readonly string[] = [], names: readonly string[] = TEST_SIGNER_NAMES): V {
+  if (verdict.status !== 'COMPLETE') return verdict;
+  const signers = names.map(testSigner);
+  const signoffRequirements = verdict.signoffRequirements.map((requirement): SignoffRequirement => {
+    if (requirement.roster.status === 'VERIFIED') {
+      const known = new Set(requirement.roster.members.map((member) => member.accountId));
+      return { ...requirement, roster: { status: 'VERIFIED', members: [...requirement.roster.members, ...signers.filter((signer) => !known.has(signer.accountId))] as [RosterMember, ...RosterMember[]] } };
+    }
+    return verify.includes(requirement.spaceKey) ? { ...requirement, roster: { status: 'VERIFIED', members: signers as [RosterMember, ...RosterMember[]] } } : requirement;
+  });
+  return { ...verdict, signoffRequirements };
+}

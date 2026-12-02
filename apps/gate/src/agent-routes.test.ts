@@ -59,6 +59,7 @@ import {
   TYPO_DIFF,
   gateHarness,
   type GateHarness,
+  rostered,
 } from './testing/fakes.ts';
 import type { MergeCheckEvent } from './types.ts';
 
@@ -141,7 +142,7 @@ const slotsOf = (h: GateHarness, space: SpaceKey) => must(h.store.signoffs.get(`
 function verdictFixture(change: (verdict: CompleteVerdict) => CompleteVerdict = (verdict) => verdict): CompleteVerdict {
   const decoded = decodeJson(verdictSchema, fixtureText('verdict-complete'));
   assert.ok(decoded.ok && decoded.value.status === 'COMPLETE');
-  const attested = attestVerdict(change({ ...decoded.value, key: KEY }), TEST_KEY);
+  const attested = attestVerdict(change(rostered({ ...decoded.value, key: KEY })), TEST_KEY);
   assert.ok(attested.status === 'COMPLETE');
   return attested;
 }
