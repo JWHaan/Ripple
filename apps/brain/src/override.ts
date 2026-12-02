@@ -7,6 +7,7 @@
  * officer, and nothing here reads an LLM. An empty override status or officer list means nobody can override.
  */
 import {
+  canonicalText,
   attest,
   decodeValue,
   factsOf,
@@ -93,7 +94,7 @@ export async function handleIssueUpdated(deps: BrainDeps, event: unknown): Promi
   const requested = await requestedOverride(deps.store, record.key, officerId, record);
   const refusal = officerRefusal(pullRequest, officerId, name.value, requested, await sponsors(deps.store, record.key));
   if (refusal !== null) return refuse(refusal);
-  if (record.justification.trim() === '') return refuse('NO_JUSTIFICATION');
+  if (canonicalText(record.justification) === '') return refuse('NO_JUSTIFICATION');
 
   if (await petitionedMeanwhile(deps, record.key, officerId)) return refuse('OFFICER_IS_PETITIONER');
 
@@ -102,7 +103,8 @@ export async function handleIssueUpdated(deps: BrainDeps, event: unknown): Promi
     key: record.key,
     acceptedBy: { accountId: officerId, displayName: name.value } satisfies RosterMember,
     acceptedAs: 'RISK_OFFICER' as const,
-    justification: record.justification,
+    // Canonical before it is signed, also for a record stored before canonical form was enforced.
+    justification: canonicalText(record.justification),
     dueDate: record.dueDate,
     ticket: record.ticket,
     decidedAt: isoNow(deps.now()),

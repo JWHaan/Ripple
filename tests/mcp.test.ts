@@ -236,8 +236,9 @@ test('contract: what the published JSON Schema accepts is exactly what the code 
 });
 
 test('contract: the diff command agents are told to run is one and the same everywhere', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  assert.ok(readme.includes(`   ${DIFF_COMMAND}\n`));
+  // The agent spec, and the command in it, moved from the README to docs/agents.md.
+  const spec = readFileSync(new URL('../docs/agents.md', import.meta.url), 'utf8');
+  assert.ok(spec.includes(`   ${DIFF_COMMAND}\n`), 'docs/agents.md shows the canonical diff command');
   const simulate = MCP_TOOLS.find((tool) => tool.name === 'ripple_simulate_impact');
   const manifest = readFileSync(new URL('../apps/brain/manifest.yml', import.meta.url), 'utf8');
   assert.ok(manifest.includes(`output of: ${DIFF_COMMAND} (`));

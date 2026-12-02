@@ -17,6 +17,7 @@ import {
   parseTeamAri,
   parseWorkspaceUuid,
 } from './ids.ts';
+import { canonicalText } from './attest.ts';
 import { err, ok, type Result } from './result.ts';
 import { MAX_SIMULATED_DIFF_CHARS } from './mcp.ts';
 import type { InspectRequest, InspectResponse, OwnerRequest, OwnerResponse, SimulateRequest, SimulateResponse, CompleteVerdict, PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
@@ -220,7 +221,10 @@ const rejection = z.enum([
 ]);
 const gateState = z.enum(['SIGNOFF_REQUIRED', 'CLEARED', 'RISK_ACCEPTED']);
 const riskTicket = z.object({ issueKey: jiraIssueKey, issueUrl: z.url() });
-const justification = z.string().trim().min(MIN_JUSTIFICATION_CHARS).max(MAX_JUSTIFICATION_CHARS);
+/** What a person typed: brought to canonical form here, once, so what Brain signs has one spelling. */
+const typedJustification = z.string().transform(canonicalText).pipe(z.string().min(MIN_JUSTIFICATION_CHARS).max(MAX_JUSTIFICATION_CHARS));
+/** What Brain attested: taken as it is. Gate refuses a second spelling rather than normalising it. */
+const attestedJustification = z.string().min(MIN_JUSTIFICATION_CHARS).max(MAX_JUSTIFICATION_CHARS);
 const rejected = z.object({ ...keyed, outcome: z.literal('REJECTED'), reason: rejection });
 
 export const signoffRequestSchema: z.ZodType<SignoffRequest> = z.object({ ...keyed, spaceKey, actor: rosterMember });
@@ -233,7 +237,7 @@ export const signoffResponseSchema: z.ZodType<SignoffResponse> = z.discriminated
 export const acceptRiskRequestSchema: z.ZodType<AcceptRiskRequest> = z.object({
   ...keyed,
   actor: rosterMember,
-  justification,
+  justification: typedJustification,
   dueDate: isoDate,
   outstandingSpaces: z.array(spaceKey).max(MAX_DOWNSTREAM_SPACES).optional(),
 });
@@ -258,7 +262,7 @@ export const decisionSchema: z.ZodType<Decision> = z.discriminatedUnion('type', 
     key: analysisKeySchema,
     acceptedBy: rosterMember,
     acceptedAs: z.literal('RISK_OFFICER'),
-    justification,
+    justification: attestedJustification,
     dueDate: isoDate,
     ticket: riskTicket,
     decidedAt: isoTimestamp,
@@ -345,6 +349,7 @@ export const apiErrorResponseSchema: z.ZodType<ApiErrorResponse> = z.object({
       'UNAUTHENTICATED',
       'UNSUPPORTED_VERSION',
       'MALFORMED_PAYLOAD',
+      'INVALID_ATTESTATION_CANONICAL_FORM',
       'UNKNOWN_ROUTE',
       'METHOD_NOT_ALLOWED',
       'ANALYSIS_NOT_FOUND',
