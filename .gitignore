@@ -7,7 +7,7 @@ dist/
 
 # Internal notes, AI agent instructions and scratch files (kept local, never published)
 .internal/
-AGENTS.md
+/AGENTS.md
 CLAUDE.md
 PROMPT.md
 PLAN.md

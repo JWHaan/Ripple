@@ -8,7 +8,8 @@
  *
  * The roster (who may sign) is the project lead plus the members of the owning teams.
  * It is VERIFIED only when every graph read succeeded and every owning team returned
- * members. Otherwise it is DEGRADED, and only the Jira project lead may sign.
+ * members. Otherwise it is DEGRADED: ownership is unverified, so nobody may sign, the project
+ * lead included (see eligibility.ts, which refuses with UNVERIFIABLE_DOWNSTREAM_OWNER).
  */
 import type { AccountId, RosterMember, SignoffRoster, SpaceOwnership, TeamRef } from '@ripple/contracts';
 import type { JiraSpace, TeamGraph } from './ports.ts';
