@@ -1,7 +1,7 @@
 /**
  * Path globs for ripple.yml `paths:`. Deliberately small: `*` (not across `/`), `?` (one
  * character, not `/`), `**` (anything, including `/`), a double star then a slash (zero or more directories) and
- * literal everything else.
+ * literal everything else. A pattern ending in a slash and a double star also matches the directory itself.
  *
  * Matching simulates the pattern as a set of positions (an NFA) instead of a regular
  * expression, so the cost is O(path length x pattern length) for every input. No pattern
@@ -102,11 +102,22 @@ function step(tokens: readonly Token[], states: ReadonlySet<number>, char: strin
   return next;
 }
 
+/**
+ * Where a pattern that ends in a slash and a double star also accepts: just before that slash. The
+ * directory itself is then in scope too, which is how git records a submodule (a gitlink, mode 160000)
+ * and how a file that replaces the directory appears. Null for any other pattern.
+ */
+function directoryEnd(tokens: readonly Token[]): number | null {
+  const slash = tokens.at(-2);
+  return tokens.length >= 3 && tokens.at(-1)?.kind === 'ANY' && slash?.kind === 'LIT' && slash.char === '/' ? tokens.length - 2 : null;
+}
+
 export function globMatches(glob: CompiledGlob, path: string): boolean {
   let states = closure(glob.tokens, new Set([0]));
   for (const char of path) {
     states = closure(glob.tokens, step(glob.tokens, states, char));
     if (states.size === 0) return false;
   }
-  return states.has(glob.tokens.length);
+  const directory = directoryEnd(glob.tokens);
+  return states.has(glob.tokens.length) || (directory !== null && states.has(directory));
 }

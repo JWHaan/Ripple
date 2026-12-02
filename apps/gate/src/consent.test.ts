@@ -432,6 +432,10 @@ test('glob: a pathological pattern against a long path completes quickly and cor
 test('glob: the wildcards mean what ripple.yml documents', () => {
   const g = (source: string, path: string) => globMatches(compileGlob(source) ?? (() => { throw new Error(source); })(), path);
   assert.equal(g('api/**', 'api/a/b/c.ts'), true);
+  assert.equal(g('vendor/lib/**', 'vendor/lib'), true, 'the directory itself: a submodule is one entry at that path');
+  assert.equal(g('vendor/lib/**', 'vendor/libx'), false, 'but not a sibling that shares the prefix');
+  assert.equal(g('vendor/lib/*', 'vendor/lib'), false, 'only a trailing double star takes the directory in');
+  assert.equal(g('**/lib/**', 'a/b/lib'), true);
   assert.equal(g('api/*', 'api/a/b.ts'), false, 'a single star does not cross a slash');
   assert.equal(g('api/*.ts', 'api/a.ts'), true);
   assert.equal(g('**/*.sql', 'db/migrations/1.sql'), true);
