@@ -36,7 +36,7 @@ import { handlePullRequestEvent } from './pr-hook.ts';
 import { handleGateRequest } from './router.ts';
 import { parseRippleYml } from './ripple-yml.ts';
 import { auditSealHolds } from './seals.ts';
-import { RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, gateHarness, OTHER_KEY, type GateHarness } from './testing/fakes.ts';
+import { RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, gateHarness, OTHER_KEY, rostered, type GateHarness } from './testing/fakes.ts';
 import type { MergeCheckEvent, PullRequestEvent } from './types.ts';
 
 // --- fixtures and helpers ----------------------------------------------------------
@@ -90,10 +90,11 @@ async function post(h: GateHarness, path: string, payload: object, key: SigningK
 
 const decisionPost = (h: GateHarness, decision: unknown, key?: SigningKey) => post(h, GATE_ROUTES.decision, { decision }, key);
 
-function verdictFixture(): CompleteVerdict {
+/** `verify`: DEGRADED spaces to verify, for tests that sign them. */
+function verdictFixture(verify: readonly string[] = []): CompleteVerdict {
   const decoded = decodeJson(verdictSchema, fixtureText('verdict-complete'));
   assert.ok(decoded.ok && decoded.value.status === 'COMPLETE');
-  return { ...decoded.value, key: KEY };
+  return rostered({ ...decoded.value, key: KEY }, verify);
 }
 
 async function pushVerdict(h: GateHarness, verdict: Verdict): Promise<void> {
@@ -604,7 +605,7 @@ test('intake: an answer lost on the way back never overwrites the decision that 
         if (calls < attempt) return err({ kind: 'UNREACHABLE', message: 'timeout' });
         await real(request);
         // Brain queued it, finished and told Gate, and only then does the call time out.
-        await pushVerdict(h, verdictFixture());
+        await pushVerdict(h, verdictFixture([MOB]));
         if (decided === 'RISK_ACCEPTED') await decisionPost(h, riskDecision());
         if (decided === 'CLEARED') for (const space of [MPLAT, MOB]) await decisionPost(h, signoff(space, 'alice'));
         return err({ kind: 'UNREACHABLE', message: 'timeout' });
@@ -709,7 +710,7 @@ test('intake: a verdict that arrives while the next attempt still reads Bitbucke
     const contributors = h.bitbucket.getContributors.bind(h.bitbucket);
     h.bitbucket.getContributors = async () => {
       h.bitbucket.getContributors = contributors;
-      await pushVerdict(h, verdictFixture());
+      await pushVerdict(h, verdictFixture([MOB]));
       for (const space of [MPLAT, MOB]) await decisionPost(h, signoff(space, 'alice'));
       return contributors();
     };

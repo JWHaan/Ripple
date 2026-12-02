@@ -7,7 +7,7 @@ import { evaluateMergeCheck } from './merge-check.ts';
 import { classifyDiff, parseUnifiedDiff } from './noise-gate.ts';
 import { getPanelView } from './panel.ts';
 import { handleGateRequest } from './router.ts';
-import { DESTINATION_COMMIT, RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness, type GateHarness } from './testing/fakes.ts';
+import { DESTINATION_COMMIT, RIPPLE_YML, SHA_A, SHA_B, TEST_KEY, TEST_PR, TOKEN_DIFF, TYPO_DIFF, gateHarness, rostered, type GateHarness } from './testing/fakes.ts';
 import { MAX_DIFF_CHARS } from './intake.ts';
 import type { MergeCheckEvent } from './types.ts';
 
@@ -37,7 +37,7 @@ async function blocked() {
   await check(h);
   const verdict = decodeJson(verdictSchema, fixtureText('verdict-complete'));
   assert.ok(verdict.ok);
-  await post(h, GATE_ROUTES.verdict, { verdict: attestVerdict({ ...verdict.value, key: KEY }, TEST_KEY) });
+  await post(h, GATE_ROUTES.verdict, { verdict: attestVerdict(rostered({ ...verdict.value, key: KEY }, ['MOB']), TEST_KEY) });
   return h;
 }
 type Unsigned = Parameters<typeof factsOf>[0];
