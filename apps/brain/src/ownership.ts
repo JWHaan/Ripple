@@ -11,8 +11,8 @@
  * members. Otherwise it is DEGRADED: ownership is unverified, so nobody may sign, the project
  * lead included (see eligibility.ts, which refuses with UNVERIFIABLE_DOWNSTREAM_OWNER).
  */
-import type { AccountId, RosterMember, SignoffRoster, SpaceOwnership, TeamRef } from '@ripple/contracts';
-import type { JiraSpace, TeamGraph } from './ports.ts';
+import type { AccountId, RosterMember, SignoffRoster, SpaceKey, SpaceOwnership, TeamRef } from '@ripple/contracts';
+import type { JiraSpace, SpaceDirectory, TeamGraph } from './ports.ts';
 import { MAX_LEAD_TEAMS, MAX_ROSTER_MEMBERS } from './types.ts';
 
 export interface ResolvedOwnership {
@@ -57,4 +57,24 @@ export async function resolveOwnership(graph: TeamGraph, space: JiraSpace): Prom
       ? { status: 'DEGRADED', reason: graphFailed ? 'GRAPH_ERROR' : 'EMPTY_RESULT' }
       : { status: 'VERIFIED', members: [first, ...rest] };
   return { ownership: { source, teams, lead: space.lead }, roster };
+}
+
+export type LiveMembership =
+  | { readonly status: 'MEMBER'; readonly member: RosterMember }
+  | { readonly status: 'REVOKED' }
+  | { readonly status: 'UNVERIFIABLE'; readonly why: string };
+
+/**
+ * Is `accountId` on the space's roster now? Resolved afresh, at the instant of signing, the same way
+ * analysis resolved it, so a person removed from the owning team since then cannot sign on the
+ * strength of an old snapshot. Anything short of a VERIFIED live roster is UNVERIFIABLE: fail closed.
+ */
+export async function liveMembership(deps: { readonly spaces: SpaceDirectory; readonly graph: TeamGraph }, spaceKey: SpaceKey, accountId: AccountId): Promise<LiveMembership> {
+  const space = await deps.spaces.getSpace(spaceKey);
+  if (!space.ok) return { status: 'UNVERIFIABLE', why: `space lookup failed: ${space.error.kind}` };
+  if (space.value === null) return { status: 'UNVERIFIABLE', why: 'space no longer visible' };
+  const { roster } = await resolveOwnership(deps.graph, space.value);
+  if (roster.status !== 'VERIFIED') return { status: 'UNVERIFIABLE', why: `live roster ${roster.reason}` };
+  const member = roster.members.find((entry) => entry.accountId === accountId);
+  return member === undefined ? { status: 'REVOKED' } : { status: 'MEMBER', member };
 }

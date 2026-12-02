@@ -172,12 +172,13 @@ describe('4.2 rosters, and teams that change under way', () => {
     expect(w.brain.store.rosterEstimates.get(space('BILLING'))?.members).toEqual([BILLING_LEAD, USER_U]);
   });
 
-  knownGap('RIPPLE-V3', 'whoever left the team after the analysis cannot sign the analysed commit, at the latest 7 days on', async () => {
+  test('RIPPLE-V3: whoever left the team after the analysis cannot sign the analysed commit, not even a moment later', async () => {
     const w = await world();
     await w.push(sha('a'));
     revoke(w);
+    expect(await w.sign(BILLING_DEV, 'BILLING')).toBe('SIGNER_REVOKED');
     advance(w, 8 * DAY);
-    return (await w.sign(BILLING_DEV, 'BILLING')) !== null;
+    expect(await w.sign(BILLING_DEV, 'BILLING')).toBe('SIGNER_REVOKED');
   });
 
   knownGap('RIPPLE-V8', 'a signature stops counting once its signer has left the team, at the latest 7 days on', async () => {
