@@ -27,7 +27,7 @@ export interface FileChange {
   readonly path: string;
   /** Set when the file was renamed or copied: rules apply to where it came from as well. */
   readonly previousPath?: string;
-  /** Changed in a way that carries no lines (pure rename, binary), so content rules cannot run. */
+  /** Changed in a way that carries no lines (pure rename, binary, mode change), so content rules cannot run. */
   readonly opaque?: boolean;
   readonly added: readonly string[];
   readonly removed: readonly string[];
@@ -103,7 +103,8 @@ export function parseUnifiedDiff(diff: string): FileChange[] {
         if (marker.startsWith('rename') || marker.startsWith('copy')) current.opaque = true;
         continue;
       }
-      if (/^(Binary files .* differ|GIT binary patch)/.test(line)) current.opaque = true;
+      // A mode change (chmod +x, a file turned into a symlink) changes the file with or without lines to show.
+      if (/^(Binary files .* differ|GIT binary patch|old mode \d+$|new mode \d+$)/.test(line)) current.opaque = true;
       continue;
     }
     if (line.startsWith('+')) current.added.push(line.slice(1));
@@ -235,6 +236,39 @@ const CONTRACT_ELEMENT: readonly RegExp[] = [
 const TOKEN_SHAPE =
   /\b(jwt\.(sign|verify|decode)|jsonwebtoken|jose\b|claims?\b|expiresIn|token_?type|access_?token|refresh_?token|audience\b|issuer\b|set-?cookie|session\.(cookie|secret)|signing_?key)/i;
 
+/** Removes every closed block comment in one pass. Written out, so a line full of unclosed `/*` stays linear. */
+function withoutBlockComments(line: string): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = line.indexOf('/*', from);
+    if (open === -1) return out + line.slice(from);
+    const close = line.indexOf('*/', open + 2);
+    if (close === -1) return out + line.slice(from);
+    out += `${line.slice(from, open)} `;
+    from = close + 2;
+  }
+}
+
+/**
+ * The spelling the content rules (D6a, D6c) read: the same code with the cloaking taken out. Inline
+ * block comments and the whitespace escapes of a string literal become spaces, `jwt  .sign` and
+ * `jwt?.sign` become `jwt.sign`, and `jwt['sign']` becomes `jwt.sign`. Excerpts show the line as written.
+ */
+function contentForm(line: string): string {
+  return withoutBlockComments(line)
+    .replace(/\\[tnrfv]/g, ' ')
+    // One space at most from here on, so no pattern below can rescan a run of whitespace.
+    .replace(/\s+/g, ' ')
+    .replace(/ ?\[ ?(['"`])([\w$-]+)\1 ?\]/g, '.$2')
+    .replace(/ ?\??\. ?/g, '.');
+}
+
+/** A content rule holds for the line as written or for its content form, so normalising can only add matches. */
+function matchesContent(pattern: RegExp, line: string): boolean {
+  return pattern.test(line) || pattern.test(contentForm(line));
+}
+
 const CONTRACT_FILE = PATH_RULES.find((rule) => rule.kind === 'API_CONTRACT')?.patterns ?? [];
 
 function removedContractElements(file: FileChange): string[] {
@@ -273,7 +307,8 @@ function redact(line: string): string {
 function excerptOf(file: FileChange, prefer: RegExp | null): string {
   const tag = (sign: string, lines: readonly string[]) => lines.map((line) => ({ sign, line }));
   const all = [...tag('-', file.removed), ...tag('+', file.added)];
-  const chosen = prefer === null ? all : [...all.filter((l) => prefer.test(l.line)), ...all.filter((l) => !prefer.test(l.line))];
+  const preferred = (line: string): boolean => prefer !== null && matchesContent(prefer, line);
+  const chosen = prefer === null ? all : [...all.filter((l) => preferred(l.line)), ...all.filter((l) => !preferred(l.line))];
   // No more lines than can show: each one costs.
   let text = '';
   for (const [index, { sign, line }] of chosen.entries()) {
@@ -316,7 +351,7 @@ function detect(file: FileChange): SurfaceFinding[] {
     }
   }
 
-  if (file.added.some((line) => !COMMENT_OR_BLANK.test(line) && DESTRUCTIVE_SQL.test(line))) {
+  if (file.added.some((line) => !COMMENT_OR_BLANK.test(line) && matchesContent(DESTRUCTIVE_SQL, line))) {
     findings.push(
       finding(file, 'D6a.destructive-sql', 'SCHEMA_MIGRATION', 'CONTENT_PATTERN', 'CRITICAL',
         `Destructive schema statement added in ${file.path}`, DESTRUCTIVE_SQL),
@@ -335,7 +370,7 @@ function detect(file: FileChange): SurfaceFinding[] {
     }
   }
 
-  if (changed.some((line) => !COMMENT_OR_BLANK.test(line) && TOKEN_SHAPE.test(line))) {
+  if (changed.some((line) => !COMMENT_OR_BLANK.test(line) && matchesContent(TOKEN_SHAPE, line))) {
     findings.push(
       finding(file, 'D6c.token-shape', 'AUTH_TOKEN', 'CONTENT_PATTERN', 'HIGH',
         `Token, claim or session handling changed in ${file.path} ${counts}`, TOKEN_SHAPE),

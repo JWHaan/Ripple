@@ -3,6 +3,7 @@
 ![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
 ![Unit tests](https://img.shields.io/badge/unit%20tests-669%2F669%20passing-2EA44F)
 ![Verification battery](https://img.shields.io/badge/verification%20battery-152%2F152%20passing-2EA44F)
+![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-105%2F105%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 > **Agents decide what; deterministic code decides whether.**
@@ -263,6 +264,11 @@ rebase and rogue-byte cases and the real Forge KVS adapter under a seeded schedu
 interleavings). Each open gap is a test named `[KNOWN GAP RIPPLE-Vn]` that fails the moment the gap
 closes, so this table cannot drift from the code.
 
+The offline stress suites in [`test/adversarial`](test/adversarial) (`npm run test:adversarial`)
+fuzz the classifier (path, unicode and diff-syntax tricks, content cloaking, 10k-file diffs) and the
+attestation (single-bit flips in every signed field, cross-tenant/repo/PR replay, canonical form).
+Their open gaps are named `[KNOWN GAP ADV-…]` the same way.
+
 **Closed**
 
 | Id | Attack | Fix | Result |
@@ -345,6 +351,7 @@ apps/gate/          Bitbucket workspace app: merge check, PR panel (Svelte 5), w
 apps/brain/         Jira site app: web trigger, analysis queue, Forge LLM, MCP gateway
 packages/contracts  Wire contract v1, schemas, branded ids, Result, HMAC signing and attestation
 tests/              Cross-app and MCP end-to-end tests; tests/verification: adversarial battery
+test/adversarial    Offline classifier fuzzing and attestation invariants
 scripts/            Bundling, scope-boundary check, signed smoke request
 docs/               Agent interface specification
 ```
@@ -358,7 +365,7 @@ Node 24+ for the toolchain, Node 22 (via nvm) for the Forge CLI.
 
 ```bash
 npm install
-npm run verify   # contracts build, typecheck, unit tests, verification battery, no-any, scope boundary, bundle
+npm run verify   # contracts build, typecheck, unit tests, verification battery, adversarial suites, no-any, scope boundary, bundle
 ```
 
 Deploy (Forge uploads `dist/` as-is, so bundle first):
