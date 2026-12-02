@@ -36,3 +36,19 @@ fixed**; then make it an ordinary test and delete its row. Errors in its setup f
 | V4 | Signatures count again if the branch is forced back to the signed commit | push access | documented in the main README |
 | V7 | Racing events can leave the head pointer on an older commit until the next event or merge check. A merge is never permitted by it | bad timing | liveness |
 | V8 | A signature keeps counting after its signer leaves the team | nothing | policy decision |
+
+## Accepted limits / trust boundary
+
+What Gate checks on its own, and what it takes from Brain on trust. These limits were accepted
+when V5 was closed (Gate now checks every sign-off against the roster in the verdict Brain
+attested). They have no test, because there is nothing for Gate to check them against.
+
+| Limit | Why Gate cannot check it | What enforces it instead |
+|---|---|---|
+| **Author exclusion at Gate.** Gate does not check that a signer is not the pull request's author or a co-author | Gate's stored record does not keep the author or co-authors. Checking at merge time would mean fetching contributors from Bitbucket on every merge check | Brain refuses `AUTHOR_CANNOT_SIGN` before signing (account id and name, against the live roster name too), and an attested sign-off cannot be altered |
+| **Risk officer verification at Gate.** Gate does not check that whoever accepted a risk is a risk officer | The risk officer list exists only in Brain's admin settings, and Gate never sees it | Brain checks the officer against its live settings, and refuses author, co-author, requester and petitioner, before it attests a `RISK_ACCEPTED` decision |
+
+The boundary: Gate trusts the **verdict** Brain attested for a commit, including its rosters. It
+does not trust any single **decision** beyond what that verdict allows. Anyone holding the pairing
+secret can still attest a verdict with a wider roster. That secret is the root of trust between
+the two apps.
