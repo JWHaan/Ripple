@@ -1,15 +1,27 @@
 # Ripple
 
-A commit-bound downstream consent protocol for multi-service repositories. Ripple blocks
-Bitbucket merges when cross-boundary interface contracts change without cryptographic
-attestation from affected downstream owners.
+![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
+![Unit tests](https://img.shields.io/badge/unit%20tests-669%2F669%20passing-2EA44F)
+![Verification battery](https://img.shields.io/badge/verification%20battery-152%2F152%20passing-2EA44F)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-A repository declares in `ripple.yml` which Jira spaces depend on it. When a pull request changes
-something sensitive, Ripple resolves who owns those spaces through the **Atlassian Teamwork Graph**
-and fails a native Bitbucket merge check until the owners have signed **that exact commit**, in
-Bitbucket or in Jira. The only other way through is a Jira override approved by a designated risk
-officer, never by an author. Typo fixes, docs and tests pass silently, unless `ripple.yml` names
-their path.
+> **Agents decide what; deterministic code decides whether.**
+
+Ripple is a commit-bound downstream consent protocol for Atlassian Cloud. When a pull request
+changes a cross-boundary contract (auth, schemas, API specs, shared libraries), a required
+Bitbucket merge check fails until the owners of every affected downstream Jira space have signed
+**that exact commit**. Coding agents can query and petition through MCP, but they cannot consent.
+No LLM output is read on the merge path.
+
+| | |
+|---|---|
+| **Judge quickstart** | [INSTALL.md](INSTALL.md): two installs, one pairing paste, one test pull request |
+| **Install Ripple Brain (Jira)** | [Production install link](https://developer.atlassian.com/console/install/439e8084-83f3-4a9c-ac2f-fd37ade55231?signature=AYABeFhS2%2Fy24SMLkwPoaIUpb0oAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBa93wtjQe6H6uiOjcm3e1GwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDFEiwjqnVtsWc15pNgIBEIA7Pii3gqtsikamIQvcjdyXZ74rMUEZjPG1ZD6TcV0Qo5MGEMq8bXmoT5bkl%2Fd0n61n6QfVySDMvlcZq%2FcAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGo7XOXSGS2eiEzlZM88nH0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMTJOi29D0nrFUQOOHAgEQgDvfbZLiULzDG1qVvb4Ef5PRQxRatv8VP8cegh0UAHlopLZk2Ah34zNTT5GJ4ms48tR8y6QoHvBYrIiYdAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARYwfjfl4LxcXljzr5ABGJMAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwwQ5aph5deU7akEgECARCAO1Th9wJPmL7k1VCJxXkUm56iGo%2Fx1NZTIYoT%2BU%2FJ8RWqZU1offIaFSw6VVQYncLlyfRWpIh5MNrNbb3oAgAAAAAMAAAQAAAAAAAAAAAAAAAAAD2uoCBzjWW04brlQ%2BMYXwT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKjZufjgaqJVb3Embvh%2FpNxT7zqtScQz9gQOyPLt6dJ6QALxO86Ucy9gJp3YIhp5q7d573OJBlJQFUJhJ7DUd5%2FJ60%3D&product=jira) |
+| **Install Ripple Gate (Bitbucket)** | [Production install link](https://developer.atlassian.com/console/install/0714660c-88e4-4b45-970c-3d0e586e0e16?signature=AYABeH%2B4zdN3x5NrUOZLPSt%2BJuMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBmaMTupMMXtMzCWS6kw730wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDEF9vKfcU8YZauVMMAIBEIA7EaJ7W%2B%2FF6EH0HjWc5i2HaNoC9XKrGkiZzWwHykWOxc7adKReaMf8LqZr3aWJmAXLMcgecs86rsjtH98AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH3YyiRNYRujcEt26C%2FGxC0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMr72fyjPO1oCRfhcrAgEQgDt4KeiaBBNX9cRUpGzU%2BKejI6Wjhom3fAkmVJw1ryaj3zin7YwSSxWgla%2BO62oMM%2BZ13N2jwHCiRK9F7gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQn0AHBdmnxVOPR0UrSZqncAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6qx7JagK75uOuVk4CARCAOz8q2qTMhx8MUcxAQUXzs7uyWhThXMZgiz%2BewYU72teZladAbd%2FgGjQ5n4AmnZo7c7Jswrny0yha%2B36VAgAAAAAMAAAQAAAAAAAAAAAAAAAAALye88aITVHww53MwnpKyKf%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJjn1HJdkA8U1NHivbK8WoaJ3IWbacd629TN2OIxXb7cnZRJTyr57yYiFxXHeDGO%2BUsAWL%2F38qAxCKj7s9lA4cOZts%3D&product=bitbucket) |
+| **Agent interface** | [docs/agents.md](docs/agents.md) |
+| **Adversarial test battery** | [tests/verification/README.md](tests/verification/README.md) |
+
+Test counts are from `npm run verify` at the commit this README was last changed in.
 
 ## Sandbox access
 
@@ -18,12 +30,11 @@ downstream rosters and permissions are live. Both apps are installed, the demo r
 `ripple-demo-service` has a `ripple.yml`, the downstream Jira spaces have linked teams, and
 "Ripple blast-radius gate" is configured as a required merge check.
 
-1. In Bitbucket workspace `one-atlas-hfre`, open a PR on `ripple-demo-service` that
-   changes token handling (for example under `auth/`). The PR panel **Ripple — blast
-   radius** shows the analysis as pending, and the merge check fails.
-2. Within a minute or two the panel shows the downstream spaces, the owning teams, how
-   ownership was resolved (`SPACE_TEAM` / `LEAD_TEAM` / `LEAD_ONLY`), who may sign, and
-   the LLM impact narrative.
+1. In Bitbucket workspace `one-atlas-hfre`, open a PR on `ripple-demo-service` that changes token
+   handling (for example under `auth/`). The PR panel **Ripple — blast radius** shows the analysis
+   as pending, and the merge check fails.
+2. Within a minute or two the panel shows the downstream spaces, the owning teams, how ownership was
+   resolved (`SPACE_TEAM` / `LEAD_TEAM` / `LEAD_ONLY`), who may sign, and the LLM impact narrative.
 3. As a member of a downstream roster, click **Sign off** in the panel, or **Approve & Sign** on the
    consent task in Jira. Once every space has its approvals, the merge check passes.
 4. Alternatively, as the author, choose **Request override**. The merge stays blocked until a risk
@@ -31,140 +42,81 @@ downstream rosters and permissions are live. Both apps are installed, the demo r
 5. Push another commit: sign-offs reset for the new head SHA.
 6. Negative control: a PR that only edits a README passes silently with no panel content.
 
-## Invariants
+## 1. System architecture
 
-Each row is a property the merge decision depends on. If it does not hold, the gate is wrong.
-
-| Invariant | Enforcement Mechanism | Verification Site |
-|---|---|---|
-| **Deterministic lookup gating.** Zero LLM in the gate path. | The merge decision is the lookup table `MERGE_OUTCOME`, applied to the stored record for the current commit. It never reads LLM output. The Forge LLM only writes the impact narrative, and any claim it makes about a space Brain did not resolve is dropped. | [`apps/gate/src/types.ts`](apps/gate/src/types.ts), [`apps/gate/src/merge-check.ts`](apps/gate/src/merge-check.ts), [`apps/brain/src/narrative.ts`](apps/brain/src/narrative.ts) |
-| **40-char HEAD SHA binding.** | Records, sign-offs and overrides are keyed by the full 40-character head SHA. Each head is also bound to the destination branch it was analysed against: retargeting the PR blocks until a new commit. | [`packages/contracts/src/ids.ts`](packages/contracts/src/ids.ts), [`apps/gate/src/intake.ts`](apps/gate/src/intake.ts) |
-| **Destination-branch `ripple.yml` priority.** | Gate reads `ripple.yml` from the PR's destination branch first, so a PR cannot shrink its own blast radius. The PR head is used only when the destination has no declaration yet. | [`apps/gate/src/ripple-yml.ts`](apps/gate/src/ripple-yml.ts) |
-| **Self-signing prohibition.** | The author and everyone who wrote or co-authored a commit is excluded, by account id, or by name where Git records only a name. Re-verified at every merge check. | [`apps/gate/src/contributors.ts`](apps/gate/src/contributors.ts), [`apps/brain/src/decisions.ts`](apps/brain/src/decisions.ts) |
-| **Commit-bound HMAC invalidation.** | Verdicts, sign-offs and overrides carry an HMAC over the commit they are for. Gate checks it on receipt and again at every merge check. A push leaves them behind; an edited record fails with `BLOCKED: ATTESTATION_INVALID`. | [`packages/contracts/src/attest.ts`](packages/contracts/src/attest.ts), [`apps/gate/src/merge-check.ts`](apps/gate/src/merge-check.ts) |
-| **Unverifiable owner fails closed.** | A space whose roster is not `VERIFIED` cannot be signed. The merge fails with `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER`. | [`apps/brain/src/eligibility.ts`](apps/brain/src/eligibility.ts), [`apps/gate/src/merge-check.ts`](apps/gate/src/merge-check.ts) |
-| **Agent signature ban.** | No agent tool signs, approves or overrides, and nothing a tool writes is read by the merge check. The person an agent petitions for is barred from signing or overriding that commit. | [`apps/brain/src/mcp/tools.ts`](apps/brain/src/mcp/tools.ts), [`apps/brain/src/mcp/petition.ts`](apps/brain/src/mcp/petition.ts) |
-| **Sealed append-only audit events.** | Audit events are HMAC-sealed and written once. Editing one is detectable. | [`apps/gate/src/seals.ts`](apps/gate/src/seals.ts), [`apps/brain/src/audit.ts`](apps/brain/src/audit.ts) |
-
-## Gate states
-
-| Gate state | Merge | Meaning |
-|---|---|---|
-| `NO_SENSITIVE_SURFACE` | PASS | No D1–D6 finding; nothing leaves Gate |
-| `NOT_IN_CATALOG` | PASS | Sensitive diff, but the repo declares no `ripple.yml` (advisory) |
-| `ANALYSIS_PENDING` | FAIL | Brain hasn't returned a verdict for this head SHA |
-| `ANALYSIS_FAILED` | FAIL | Analysis failed after retries (fail-closed) |
-| `SIGNOFF_REQUIRED` | FAIL | Downstream owners still have to sign |
-| `CLEARED` | PASS | Every required space signed off on this commit |
-| `RISK_ACCEPTED` | PASS | A risk officer approved the override ticket for this commit |
-
-A decided commit needs no call to Brain. An unseen, stale or retryable one is evaluated on the
-spot; a sensitive change in a declared repository then stays `ANALYSIS_PENDING` or
-`ANALYSIS_FAILED` → FAIL until a verdict is stored, so trigger lag or a slow LLM cannot let it
-through.
-
-## Trace
-
-One pull request on `ripple-demo-service`, from first push to a 1-byte amendment. The merge check
-lines are the messages Gate returns to Bitbucket
-([`merge-check.ts`](apps/gate/src/merge-check.ts)); the `#` comments name the gate state. The
-SHAs and team names are illustrative, not captured from a run.
+Ripple is **two Forge apps** in one monorepo. Forge does not allow Bitbucket workspace scopes and
+Jira / Teamwork Graph site scopes in one manifest (`forge deploy` fails with *"Workspace scopes can
+not be used with site scopes"*), so the trust boundary follows the platform boundary.
 
 ```
-$ git diff --stat origin/main...HEAD
- auth/token.ts | 4 ++--
- 1 file changed, 2 insertions(+), 2 deletions(-)
+ BITBUCKET CLOUD WORKSPACE                          JIRA CLOUD SITE
+ ─────────────────────────────────────────          ─────────────────────────────────────────
 
-$ git rev-parse HEAD
-3760968f0c1e5b2a9d4f7e8a6b3c1d0e9f8a7b6c
-
-# merge check "Ripple blast-radius gate" @ 3760968f        state: SIGNOFF_REQUIRED
-[FAILED] Sign-off required from: SECOPS (Security Operations), MOB (Mobile) [0 of 2]. Alternatively, request a risk override in the Ripple panel; a risk officer must approve it.
-
-# SECOPS: 1 sign-off, MOB: 2 sign-offs, each an HMAC attestation bound to 3760968f…
-# merge check "Ripple blast-radius gate" @ 3760968f        state: CLEARED
-[PASSED] Every downstream space has signed off on this commit.
-
-$ printf ' ' >> auth/token.ts && git commit -qa --amend --no-edit && git push -qf
-$ git rev-parse HEAD
-b41e07d2a95c3f816e0d4b7a2c9e5f1d3a8b6c04
-
-# merge check "Ripple blast-radius gate" @ b41e07d2        state: ANALYSIS_PENDING
-[FAILED] Blast-radius analysis for the current commit is in progress. Re-run this check shortly.
-
-# HEAD changed: the three attestations name 3760968f, so none counts for b41e07d2
-# merge check "Ripple blast-radius gate" @ b41e07d2        state: SIGNOFF_REQUIRED
-[FAILED] Sign-off required from: SECOPS (Security Operations), MOB (Mobile) [0 of 2]. Alternatively, request a risk override in the Ripple panel; a risk officer must approve it.
+ PR created / updated
+        │
+        ▼
+ ┌─────────────────────────────────────┐            ┌─────────────────────────────────────┐
+ │ RIPPLE GATE              apps/gate  │            │ RIPPLE BRAIN            apps/brain  │
+ │                                     │  analyze   │                                     │
+ │ fetch diff (merge base → head)      │ ─────────▶ │ resolve space: key → id, lead       │
+ │ classify D0–D6c (no net, no LLM)    │ HMAC-signed│ Teamwork Graph asUser(author):      │
+ │ read ripple.yml (destination first) │ summary    │   teams → members → roster          │
+ │                                     │            │   VERIFIED | DEGRADED               │
+ │ verify MAC + canonical form         │  verdict   │ Forge LLM → narrative (display only)│
+ │ verify signer ∈ attested roster     │ ◀───────── │ attest verdict, rosters included    │
+ │ store by (PR, 40-char head SHA)     │  decision  │ sign-off: live roster, author ban   │
+ │                                     │ ◀───────── │ override: risk officer transition   │
+ │ ┌─────────────────────────────────┐ │            │                                     │
+ │ │ Forge KVS                       │ │            │ ┌─────────────────────────────────┐ │
+ │ │ head pointer · verdict          │ │            │ │ MCP GATEWAY   webtrigger + /mcp │ │
+ │ │ sign-off slots · overrides      │ │            │ │ Bearer agent token              │ │
+ │ │ sealed audit events             │ │            │ │ get_blocking_policies   read    │ │
+ │ └───────────────┬─────────────────┘ │            │ │ simulate_impact         read    │ │
+ │                 │ read              │            │ │ petition_consent → Jira comment │ │
+ │                 ▼                   │            │ │ no tool signs or overrides      │ │
+ │ re-verify MACs + signer authority   │            │ └───────────────▲─────────────────┘ │
+ │ gate state → MERGE_OUTCOME          │            └─────────────────┼───────────────────┘
+ └─────────────────┬───────────────────┘                 ▲            │
+                   │ PASS / FAIL                         │            │ MCP over HTTPS
+                   ▼                                     │            │
+ Required merge check "Ripple blast-radius gate"   humans on the   coding agent
+                                                   roster: Approve
+                                                   & Sign in Jira
+                                                   or Bitbucket
 ```
-
-## Detection rules
-
-Stage 1 runs in Gate with no network, no LLM and no randomness
-([`noise-gate.ts`](apps/gate/src/noise-gate.ts)). Tests, fixtures, docs, lockfiles, images
-and comment-only changes are ignored, except that API contract files count even under `docs/`,
-`spec/` or `examples/`. A rename is judged by both its old and new path. One finding is kept per
-(file, surface), the most severe. Excerpts sent to Brain have secret-looking assignments redacted.
-
-| Group | Rules | Detects | Highest severity |
-|---|---|---|---|
-| Config | D0, D4 | `ripple.yml` itself, diffs over 2 MB, config contracts | CRITICAL |
-| Contracts / Schemas | D1, D2 | Schema migrations, API contract files | HIGH |
-| Auth | D3, D6c | Auth paths, token shape | HIGH |
-| Shared Libs | D5 | Shared libraries and package entry points | MEDIUM |
-| Content | D6a, D6b | Destructive SQL, removed contract elements | CRITICAL |
-
-<details>
-<summary>Full D0–D6c specification</summary>
-
-| Rule | Surface | Method | Severity |
-|---|---|---|---|
-| **D0** ripple-config / unread-diff | Root `ripple.yml`; any diff over 2 MB (the unread part counts as sensitive) | path / size | CRITICAL |
-| **D1** schema-migration | `migrations/`, `db/migrate/`, `alembic/versions/`, Flyway/Liquibase, `schema.prisma`, `*.sql` | path | HIGH |
-| **D2** api-contract | OpenAPI/Swagger specs, `*.graphql`, `*.gql`, `*.proto`, `*.avsc`, `*.thrift` | path | HIGH |
-| **D3** auth-token | `auth/`, `oauth/`, `session/`, `token/`, `jwt/`, `security/`, `identity/` … | path | HIGH |
-| **D4** config-contract | `.env.example`/`.sample`/`.template`, `config/*.json\|yaml\|toml`, Helm `values*.yaml` | path | MEDIUM |
-| **D5** shared-library | `shared/`, `common/`, `sdk/`, `contracts/`, `idl/`, package `index` entry points | path | MEDIUM |
-| **D6a** destructive-sql | Added `DROP`, `TRUNCATE`, `RENAME`, `ALTER TABLE … DROP/RENAME/ALTER COLUMN` | content | CRITICAL |
-| **D6b** contract-element-removed | OpenAPI path, protobuf rpc/field or GraphQL field removed and not re-added | content | CRITICAL |
-| **D6c** token-shape | JWT sign/verify, claims, `expiresIn`, access/refresh tokens, audience/issuer, cookies, signing keys | content | HIGH |
-
-</details>
-
-## Architecture
-
-Ripple is **two Forge apps** in one monorepo. Forge does not allow Bitbucket workspace
-scopes and Jira / Teamwork Graph site scopes in the same manifest (`forge deploy` fails with
-*"Workspace scopes can not be used with site scopes"*), so the work is split along that line:
 
 | App | Installed on | Does | Scopes |
 |---|---|---|---|
-| **Ripple Gate** (`apps/gate`) | Bitbucket workspace | Diff classification (D1–D6), `ripple.yml` resolution, PR panel, merge check, gate state | `read:pullrequest:bitbucket`, `read:repository:bitbucket`, `storage:app` |
-| **Ripple Brain** (`apps/brain`) | Jira site | Jira space lookup, Teamwork Graph ownership + rosters, Forge LLM narrative, sign-off eligibility, risk tickets | `read:graph:project:jira`, `read:graph:team:atlassian`, `read:graph:user:atlassian` (impersonation), `read:jira-work`, `write:jira-work`, `storage:app` |
+| **Ripple Gate** (`apps/gate`) | Bitbucket workspace | Diff classification, `ripple.yml` resolution, PR panel, merge check, gate state | `read:pullrequest:bitbucket`, `read:repository:bitbucket`, `storage:app` |
+| **Ripple Brain** (`apps/brain`) | Jira site | Space lookup, Teamwork Graph ownership and rosters, Forge LLM narrative, sign-off eligibility, risk tickets, MCP gateway | `read:graph:project:jira`, `read:graph:team:atlassian`, `read:graph:user:atlassian` (impersonation), `read:jira-work`, `write:jira-work`, `storage:app` |
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant BB as Bitbucket PR
-  participant G as Ripple Gate
-  participant B as Ripple Brain
-  participant TWG as Teamwork Graph
-  participant J as Jira
-  BB->>G: avi:bitbucket:created/updated:pullrequest
-  G->>G: fetch diff, run D1–D6 (deterministic)
-  G->>G: read ripple.yml (destination branch first)
-  G->>B: POST /v1/analyze (HMAC-signed, diff summary only)
-  B->>J: resolve each downstream space (key → id, lead)
-  B->>TWG: asUser(PR author): atlassianTeamsBySpace → atlassianTeamMembers
-  B->>B: Forge LLM explains impact (validated, never decides)
-  B->>G: POST /v1/verdict (owners + sign-off rosters)
-  BB->>G: merge check (on-code-pushed / on-reviewer-status-changed / on-merge)
-  G-->>BB: PASS / FAIL from the stored record
-```
+Egress: the only outbound call from either app is to the other app's Forge web trigger
+(`*.webtrigger.atlassian.app`). Only a diff summary (findings with short, redacted excerpts) crosses
+to Brain, never the raw diff.
 
-## Dependencies as code: `ripple.yml`
+### Deterministic boundary classifier (D0–D6c)
 
-Each service repository declares its Jira space and the spaces downstream of it, at the
-repository root:
+Stage 1 runs in Gate ([`noise-gate.ts`](apps/gate/src/noise-gate.ts)). Tests, fixtures, docs,
+lockfiles, images and comment-only changes are ignored, except that API contract files count even
+under `docs/`, `spec/` or `examples/`. A rename is judged by both its old and new path. One finding
+is kept per (file, surface), the most severe. Excerpts sent to Brain have secret-looking assignments
+redacted.
+
+| Rule id | Surface | Method | Severity |
+|---|---|---|---|
+| `D0.ripple-config` | Root `ripple.yml` | path | CRITICAL |
+| `D0.unread-diff` | Any diff over 2 MB; the unread part counts as sensitive | size | CRITICAL |
+| `D1.schema-migration` | `migrations/`, `db/migrate/`, `alembic/versions/`, Flyway/Liquibase, `schema.prisma`, `*.sql` | path | HIGH |
+| `D2.api-contract` | OpenAPI/Swagger specs, `*.graphql`, `*.gql`, `*.proto`, `*.avsc`, `*.thrift` | path | HIGH |
+| `D3.auth-token` | `auth/`, `oauth/`, `session/`, `token/`, `jwt/`, `security/`, `identity/` …, e.g. `src/auth/**` | path | HIGH |
+| `D4.config-contract` | `.env.example`/`.sample`/`.template`, `config/*.json\|yaml\|toml`, Helm `values*.yaml` | path | MEDIUM |
+| `D5.shared-library` | `shared/`, `common/`, `sdk/`, `contracts/`, `idl/`, package `index` entry points | path | MEDIUM |
+| `D6a.destructive-sql` | Added `DROP`, `TRUNCATE`, `RENAME`, `ALTER TABLE … DROP/RENAME/ALTER COLUMN` | content | CRITICAL |
+| `D6b.contract-element-removed` | OpenAPI path, protobuf rpc/field or GraphQL field removed and not re-added | content | CRITICAL |
+| `D6c.token-shape` | JWT sign/verify, claims, `expiresIn`, access/refresh tokens, audience/issuer, cookies, signing keys | content | HIGH |
+
+`ripple.yml` at the repository root maps findings to downstream Jira spaces. Gate reads it from the
+PR's **destination** branch first, so a PR cannot shrink its own blast radius:
 
 ```yaml
 service:
@@ -175,148 +127,226 @@ downstream:
   - { space: MOB, approvals: 2, paths: ['api/**'] }    # only these paths, two different people
 ```
 
-A space without `paths` is affected by any detected surface. A space with `paths` is affected by
-any change under them, docs and tests included. An edit to `ripple.yml`, or a diff too large to
-read in full, affects every space. Globs support `*`, `**` and `?`; unknown keys, forms that could
-never match and conflicting duplicates make the file invalid, which blocks.
+A space without `paths` is affected by any finding; a space with `paths` by any change under them,
+docs and tests included. An edit to `ripple.yml` or an unread diff affects every space. Unknown
+keys, unmatchable globs and conflicting duplicates make the file invalid, which blocks, except for a
+PR whose only sensitive change is `ripple.yml` itself, so a broken file can be repaired.
 
-An invalid file fails closed, except for a PR whose only sensitive change is `ripple.yml` itself,
-so a broken file can be repaired. Editing `ripple.yml` is itself a finding and needs sign-off from
-the owners the destination branch currently names.
+## 2. Cryptographic attestation model
 
-## Consent rules
+### Keys
 
-Enforced by Brain ([`decisions.ts`](apps/brain/src/decisions.ts),
-[`override.ts`](apps/brain/src/override.ts)) and re-verified by Gate at every merge check:
+Pairing creates one 256-bit secret `K` per workspace (HKDF-SHA256 from a random seed, bound to the workspace UUID), held in Forge secret storage by both apps. A
+Jira admin generates a single-use connection string (15 minutes, five guesses in total); it is
+pasted once into Bitbucket, and both apps prove possession of `K` before either goes active. An
+active pairing can be released only from Jira. Re-pairing rotates `K`.
 
-- **Nobody signs their own change.** The author and everyone who wrote or co-authored a commit is
-  excluded, by account id, or by name where Git records only a name.
-- **Only verified owners sign.** If ownership cannot be verified, nobody can, the project lead
-  included: the merge fails with `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER`
-  ([`eligibility.ts`](apps/brain/src/eligibility.ts)).
-- **Sign-offs bind to one commit**, and so do overrides. A push leaves them behind; they count again
-  only if exactly that commit becomes the head again.
+### Transport
+
+Every app-to-app request is HMAC-SHA256 signed under `K`, timestamped and bound to the paired
+workspace ([`signing.ts`](packages/contracts/src/signing.ts)). Payloads are schema-decoded on both
+sides ([`schemas.ts`](packages/contracts/src/schemas.ts)); identifiers are branded types created
+only through `parse*` helpers.
+
+### Attestations
+
+Every verdict and decision Gate acts on carries a MAC
+([`attest.ts`](packages/contracts/src/attest.ts)):
+
+```
+seal(label, P) = hex( HMAC-SHA256( K, "ripple/" ‖ label ‖ "/v1\n" ‖ stableJson(P) ) )
+
+key        = { workspaceUuid, repoUuid, prId, headSha }            headSha: 40 hex chars
+
+SIGNOFF        P = { type: "SIGNOFF", key, spaceKey, accountId, authorization, decidedAt }
+RISK_ACCEPTED  P = { type: "RISK_ACCEPTED", key, accountId, acceptedAs, justification, issueKey, decidedAt }
+VERDICT        P = { type: "VERDICT", verdict }   the whole verdict: findings, affected spaces,
+                                                  required approvals, and each space's roster
+                                                  with its VERIFIED | DEGRADED status
+```
+
+- **Domain separation.** The label (`attestation`, `audit`, `pairing`) keeps a MAC made for one
+  purpose from verifying for another.
+- **Canonical form (V6).** `stableJson` fixes key order. Each field has exactly one accepted
+  spelling: lowercase 40-hex SHA, lowercase UUIDs, `^[A-Z][A-Z0-9_]{1,9}$` space keys, millisecond
+  UTC timestamps, and free text with LF line breaks only, no control characters, no surrounding
+  whitespace. The MAC itself must match `^[0-9a-f]{64}$`. A payload in any other spelling is
+  refused with `INVALID_ATTESTATION_CANONICAL_FORM` (400), never normalised and then accepted, so
+  one decision has exactly one MAC.
+- **Constant-time comparison** (`timingSafeEqual`).
+- **What it proves.** That the paired Jira app recorded this decision for this commit and nothing
+  has altered it since. It is not a personal signature: nobody holds a private key, and either app
+  holding `K` could compute one. Signer identity comes from the Forge invocation context.
+
+### Fail-closed merge evaluation
+
+The Bitbucket merge check ([`merge-check.ts`](apps/gate/src/merge-check.ts)) never calls an LLM
+and, for a commit already decided, never calls Brain. It reads the stored record for the PR's
+current head SHA from Forge KVS, re-verifies every MAC and every signer's authority, derives a gate
+state, and maps it through one constant table
+([`types.ts`](apps/gate/src/types.ts)):
+
+```ts
+export const MERGE_OUTCOME = {
+  NO_SENSITIVE_SURFACE: 'PASS',   // no D1–D6 finding; nothing leaves Gate
+  NOT_IN_CATALOG:       'PASS',   // sensitive diff, but no ripple.yml (advisory)
+  ANALYSIS_PENDING:     'FAIL',   // no verdict stored for this head SHA yet
+  ANALYSIS_FAILED:      'FAIL',   // analysis failed after retries
+  SIGNOFF_REQUIRED:     'FAIL',   // downstream owners still have to sign
+  CLEARED:              'PASS',   // every required space signed this commit
+  RISK_ACCEPTED:        'PASS',   // a risk officer approved the override for this commit
+} as const satisfies Record<GateState, 'PASS' | 'FAIL'>;
+```
+
+Any integrity failure overrides the table and fails the check with a named reason:
+`BLOCKED: ATTESTATION_INVALID` (a stored record was edited), `BLOCKED: ATTESTATION_SIGNER_UNAUTHORIZED`
+(a validly MACed sign-off from someone off the attested roster), `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER`
+(a required space's roster is not `VERIFIED`). An unseen or stale commit stays `ANALYSIS_PENDING`
+until a verdict is stored, so trigger lag or a slow LLM cannot let it through.
+
+The Forge LLM writes only the impact narrative shown to humans. Any claim it makes about a space
+Brain did not resolve is dropped ([`narrative.ts`](apps/brain/src/narrative.ts)), and no gate state
+reads it.
+
+## 3. Commit binding: the 1-byte invalidation (Scenario E)
+
+Every record is keyed by the full 40-character head SHA, and every MAC covers it. Git's commit hash
+covers the tree, so changing one byte of one file yields a new head SHA, and nothing signed for the
+old one applies to the new one.
+
+Captured on 2026-12-02 in the live staging run on the Forge development environment (PR 3,
+`src/auth/token.ts`, rule `D3.auth-token`, downstream spaces MPLAT and SECOPS):
+
+```
+signed head     592f0b7e3341b88e8f889350190bfabf153635e4
+                  MCP petition to SECOPS posted on SECOPS-165 for this commit
+
+$ printf '\n' >> src/auth/token.ts && git commit && git push          # one byte
+
+tampered head   5558837f8816e03f93ba2202db7d1a9420714395
+
+Gate   merge check on-code-pushed pr=3 -> FAILED (ANALYSIS_PENDING)
+Gate   verdict for PR 3 @ 5558837f…: ANALYSIS_PENDING -> SIGNOFF_REQUIRED
+Brain  AGENT_PETITION_VOIDED                    SECOPS-165 comment now reads "VOID: … Nothing here was approved"
+MCP    ripple_get_blocking_policies             head 5558837f…, BLOCKED, MPLAT 0/1, SECOPS 0/1
+MCP    ripple_petition_consent @ 592f0b7e       STALE_COMMIT: "That commit is not the head any more; …"
+```
+
+| Layer | What rejects the old commit |
+|---|---|
+| Gate merge check | Looks up the record for the *current* head only. No verdict yet → `ANALYSIS_PENDING` → FAIL; then `SIGNOFF_REQUIRED` at 0 of N. |
+| Gate decision intake | A verdict or decision for a SHA that is no longer the head pointer is answered `STALE_SHA` and not stored; Brain reports the sign-off as `STALE_HEAD`. |
+| MCP gateway | A petition pinned to an old commit returns `STALE_COMMIT`. Open petitions for the old head are voided on Jira and audited `AGENT_PETITION_VOIDED`. |
+
+Old sign-offs count again only if exactly the signed commit becomes the head again (V4 below).
+
+## 4. Invariants
+
+Each row is a property the merge decision depends on. If it does not hold, the gate is wrong.
+
+| Invariant | Enforcement | Code |
+|---|---|---|
+| **Zero LLM in the gate path.** | `MERGE_OUTCOME` over the stored record; the narrative is never read by a decision. | [`types.ts`](apps/gate/src/types.ts), [`merge-check.ts`](apps/gate/src/merge-check.ts), [`narrative.ts`](apps/brain/src/narrative.ts) |
+| **40-char head SHA binding.** | Records, sign-offs and overrides are keyed by the full SHA and bound to the destination branch analysed; retargeting blocks until a new commit. | [`ids.ts`](packages/contracts/src/ids.ts), [`intake.ts`](apps/gate/src/intake.ts) |
+| **Destination-branch `ripple.yml`.** | A PR cannot shrink its own blast radius; the PR head is read only when the destination has no declaration. | [`ripple-yml.ts`](apps/gate/src/ripple-yml.ts) |
+| **No self-signing.** | Author and every commit author or co-author excluded, by account id, or by name where Git records only a name. | [`contributors.ts`](apps/gate/src/contributors.ts), [`decisions.ts`](apps/brain/src/decisions.ts) |
+| **Commit-bound MACs, re-verified.** | Checked on receipt and at every merge check; an edited record fails `BLOCKED: ATTESTATION_INVALID`. | [`attest.ts`](packages/contracts/src/attest.ts), [`merge-check.ts`](apps/gate/src/merge-check.ts) |
+| **Unverifiable owner fails closed.** | A `DEGRADED` roster cannot be signed by anyone, the project lead included. | [`eligibility.ts`](apps/brain/src/eligibility.ts), [`merge-check.ts`](apps/gate/src/merge-check.ts) |
+| **Agents cannot consent.** | No MCP or Rovo tool signs, approves or overrides; nothing a tool writes is read by the merge check; the person an agent petitions for is barred from signing that commit. | [`tools.ts`](apps/brain/src/mcp/tools.ts), [`petition.ts`](apps/brain/src/mcp/petition.ts) |
+| **Sealed append-only audit.** | Audit events are HMAC-sealed (`audit` label) and written once; an edit is detectable. | [`seals.ts`](apps/gate/src/seals.ts), [`audit.ts`](apps/brain/src/audit.ts) |
+
+## 5. Threat model and hardening (RIPPLE-V1 … V8)
+
+The adversarial battery ([`tests/verification`](tests/verification/README.md)) runs both real apps
+against stand-ins for Bitbucket, Jira, the Teamwork Graph, the LLM and storage, with real `git` for
+rebase and rogue-byte cases and the real Forge KVS adapter under a seeded scheduler (300
+interleavings). Each open gap is a test named `[KNOWN GAP RIPPLE-Vn]` that fails the moment the gap
+closes, so this table cannot drift from the code.
+
+**Closed**
+
+| Id | Attack | Fix | Result |
+|---|---|---|---|
+| **V3** | A signer removed from the downstream team keeps signing on the roster cached in the verdict | Brain re-resolves the **live** roster at sign time ([`ownership.ts`](apps/brain/src/ownership.ts) `liveMembership`) | `SIGNER_REVOKED`; `UNVERIFIABLE_DOWNSTREAM_OWNER` if the live roster cannot be resolved |
+| **V5** | A genuinely MACed sign-off from someone off the roster (faulty Brain, or a planted storage record) | Gate checks every sign-off against the roster in **its own attested verdict**, on receipt and at every merge check ([`state.ts`](apps/gate/src/state.ts) `signerUnauthorized`) | 403 / `BLOCKED: ATTESTATION_SIGNER_UNAUTHORIZED` |
+| **V6** | A second spelling of the same decision (CRLF, upper-case hex, trailing data) verifying under a different MAC | Canonical form enforced before MAC computation and before verification, for decisions and verdicts | 400 `INVALID_ATTESTATION_CANONICAL_FORM`; old non-canonical records fail closed |
+
+**Open, documented**
+
+| Id | What does not hold | Needs | Kind |
+|---|---|---|---|
+| V1 | A breaking change in a file the declared one only re-exports reaches nobody. Declaring the directory avoids it | a file-level path in `ripple.yml` | design limit |
+| V2 | A private change in a contract file blocks | nothing | design limit, safe side |
+| V4 | Signatures count again if the branch is forced back to the signed commit | push access | by design: it is the commit that was signed |
+| V7 | Racing events can leave the head pointer on an older commit until the next event or merge check. A merge is never permitted by it | bad timing | liveness |
+| V8 | A signature already given keeps counting after its signer leaves the team | nothing | policy decision |
+
+**Accepted trust boundary.** Gate trusts the verdict Brain attested for a commit, rosters included,
+and no single decision beyond what that verdict allows. Author exclusion and risk-officer identity
+are enforced in Brain, not re-checked in Gate. Anyone holding `K` can attest a wider roster: `K` is
+the root of trust between the two apps.
+
+## 6. Consent and ownership
+
+- **Only verified owners sign.** Brain resolves owners through the **Teamwork Graph**
+  ([`team-graph.ts`](apps/brain/src/forge/team-graph.ts)) as the PR author
+  (`api.asUser(...).requestTeamworkGraph`, scopes declared with `allowImpersonation: true`), in
+  tiers: `SPACE_TEAM` (teams linked to the space) → `LEAD_TEAM` (the project lead's team) →
+  `LEAD_ONLY` → `UNRESOLVED`. The roster is the lead plus the owning teams' members across every
+  result page (up to 10 teams, 100 people). Because a missing graph scope returns empty data rather
+  than an error, the roster is `VERIFIED` only if every read succeeded and every owning team
+  returned members; otherwise `DEGRADED`, and nobody may sign.
+- **Sign-offs bind to one commit**, and so do overrides.
 - **Overrides need a risk officer.** The author or service lead can only *request* one, with a
-  justification; this files a Jira ticket. The gate opens when an account on the risk officer list
-  moves that ticket to the configured status. An officer who requested it, or who worked on the
-  change, is refused.
-- **Consent tasks.** Each affected space gets one Jira task per pull request, with an impact card
-  and **Approve & Sign**. It follows the same rules as the Bitbucket panel.
-
-## Teamwork Graph integration
-
-Ripple uses the Teamwork Graph to answer *who owns this downstream space and who may
-sign for it*. All calls are in [`apps/brain/src/forge/team-graph.ts`](apps/brain/src/forge/team-graph.ts).
-
-- **User-only access, by design.** Teamwork Graph has no app-level access, so Brain's
-  queue consumer calls `api.asUser(prAuthorAccountId).requestTeamworkGraph(query, variables)`.
-  The graph scopes are declared with `allowImpersonation: true`, and ownership respects
-  what the PR author is allowed to see.
-- **Curated queries** (operation names follow the required `company_operation` form):
-
-  | Operation | Curated query | Input | Used for |
-  |---|---|---|---|
-  | `ripple_teamsBySpace` | `atlassianTeamsBySpace` | space ARI `ari:cloud:jira:{cloudId}:project/{id}` | Teams that own a downstream Jira space |
-  | `ripple_userInTeams` | `atlassianUserInTeams` | `ari:cloud:identity::user/{accountId}` | Fallback: the project lead's team |
-  | `ripple_teamMembers` | `atlassianTeamMembers` | team ARI | The sign-off roster |
-
-- **Tiered ownership** ([`ownership.ts`](apps/brain/src/ownership.ts)), deterministic:
-  1. `SPACE_TEAM` — teams linked to the space in the graph
-  2. `LEAD_TEAM` — no linked team → the Jira project lead's team (inferred)
-  3. `LEAD_ONLY` — no team → the project lead alone
-  4. `UNRESOLVED` — no lead either
-
-  The roster is the project lead plus the owning teams' members, read across every result
-  page (up to 10 teams and 100 people). Because a missing graph scope returns *empty* data
-  rather than an error, the roster is `VERIFIED` only if every graph read succeeded and every
-  owning team returned members. Otherwise it is `DEGRADED`: nobody may sign, the project lead
-  included (see [Consent rules](#consent-rules)).
+  justification, which files a Jira ticket. The gate opens when an account on the risk officer list
+  moves it to the configured status. An officer who requested it or worked on the change is refused.
+- **Consent cards.** Each affected space gets one Jira task per pull request with an impact card and
+  **Approve & Sign**, under the same rules as the Bitbucket panel.
 
 ## Agent interface (MCP / Rovo)
 
-Coding agents can ask Ripple what blocks a change, predict what a diff would affect, and petition
-the owners of an affected space. They cannot consent: there is no tool that signs, approves or
-overrides, and nothing a tool writes is read by the merge check. The same three tools are served to
-MCP clients (Claude Code, Cursor, Devin) over a token-authenticated HTTP endpoint and to Atlassian
-Rovo as Forge actions. **Status:** the MCP interface has not yet run on a live production Forge
-site; it is tested against stand-ins for Forge, Jira and Bitbucket, and the endpoint against the
-official MCP client.
+Three tools, served to MCP clients (Claude Code, Cursor, Devin) over a token-authenticated HTTP
+endpoint and to Atlassian Rovo as Forge actions. A Jira admin issues each agent token (scoped to
+named repositories, up to 90 days, stored only as a hash) and can revoke it.
 
-| Tool | Reads or asks | What it returns |
+| Tool | Reads or asks | Returns |
 |---|---|---|
-| `ripple_get_blocking_policies` | reads | The head commit, `PASSED` / `BLOCKED` / `NEEDS_RISK_OFFICER`, and per blocking space: team, files, signatures so far, and who may still sign |
-| `ripple_simulate_impact` | reads | What a diff would trigger against the main branch, before anything is pushed. Same classifier as the real gate; stores nothing |
-| `ripple_petition_consent` | asks | Posts the agent's justification on that space's Jira consent card, tags the people who may sign, and answers `PENDING_HUMAN_REVIEW`. Never anything more |
+| `ripple_get_blocking_policies` | reads | Head commit, `PASSED` / `BLOCKED` / `NEEDS_RISK_OFFICER`, and per blocking space: team, files, signatures so far, who may still sign |
+| `ripple_simulate_impact` | reads | What a diff would trigger against the main branch before anything is pushed. Same classifier as the gate; stores nothing |
+| `ripple_petition_consent` | asks | Posts the agent's justification on the space's Jira consent card, tags who may sign, answers `PENDING_HUMAN_REVIEW`. Never more |
 
-The full specification (the agent loop, the canonical `git diff` command, error codes, limits,
-connecting a client, and the Rovo agent) is in [`docs/agents.md`](docs/agents.md).
+The MCP endpoint ran live on the Forge development environment in the 2026-12-02 staging run
+(Scenarios C and E); it has not yet run against a production install. Full specification (agent
+loop, canonical `git diff` command, error codes, limits of 20 petitions per PR and space and 30
+calls a minute, client setup, Rovo agent): [`docs/agents.md`](docs/agents.md).
 
-## Security
+## Failure modes and boundaries
 
-- **Pairing.** A Jira admin generates a single-use connection string (valid 15 minutes, five
-  guesses in total) and it is pasted once into Bitbucket. Both apps prove they hold the new secret
-  before either becomes active. Each workspace gets its own secret, in Forge secret storage. An
-  active pairing can be released only from Jira, so nobody in Bitbucket can re-point the gate.
-- **Every request is signed** with HMAC-SHA256 ([`signing.ts`](packages/contracts/src/signing.ts)),
-  timestamped, and bound to the paired workspace. Redeeming a code is the one unsigned route
-  between the apps; the MCP endpoint is separate, has its own URL, and takes only agent tokens.
-- **Attestations** ([`attest.ts`](packages/contracts/src/attest.ts)). Verdicts, sign-offs and
-  overrides carry an HMAC that Gate checks on receipt and again at every merge check, so editing a
-  stored record blocks the merge. They show that the paired Jira app recorded the decision.
-- **Audit events** are HMAC-sealed and written once.
-- **Data minimisation:** only a diff summary (findings with short, redacted excerpts)
-  crosses to Brain, never the raw diff.
-- **Payloads are schema-decoded** on both sides ([`schemas.ts`](packages/contracts/src/schemas.ts)),
-  and identifiers are branded types created only through `parse*` helpers.
-- **Egress:** the only outbound call from either app is to the other app's Forge web
-  trigger (`*.webtrigger.atlassian.app`).
-
-## Failure modes & boundaries
-
-What Ripple does not do, and where it can be wrong.
-
-**Enforcement**
-
-- Blocking requires the check to be marked **Required**, which is a Bitbucket Premium
-  feature. On other plans the check runs and reports but does not block.
-- Pull requests with more than 500 commits are blocked: their authors cannot all be checked.
-- What is classified is the diff from the merge base to the head, as Bitbucket shows it. In two kinds
-  of history that is not all that a merge brings in: when the branch and its destination have more
-  than one merge base, and when a merge commit on the branch undoes a change that a *rebase* merge
-  strategy would replay. Until Ripple checks for them, allow squash or merge commits only, and look
-  twice at a branch that merged its destination and resolved conflicts in `ripple.yml`.
-- A decision is for a commit and its destination *branch*. Owners declared on that branch afterwards
-  are not asked about a commit already decided: after changing `ripple.yml`, push to the pull
-  requests that should follow it.
-
-**Configuration**
-
-- Overrides need a risk project, a status and at least one risk officer on the Ripple admin page.
-  Until then nobody can override.
-- Re-pairing makes a new secret, so commits decided earlier must be pushed again.
-
-**Cryptography and audit**
-
-- Attestations are not personal signatures: nobody holds a private key, and either app could
-  compute one.
-- Editing an audit event is detectable; Forge storage cannot prevent or prove a deletion.
-
-**Platform**
-
-- Teamwork Graph is in Preview, and newly linked teams can take a few minutes to appear.
-- The MCP interface has not yet run on a live production Forge site. Agent-specific limits
-  (20 petitions per pull request and space, 30 calls a minute, tokens of up to 90 days, `rovo:mcp`
-  in Preview) are in [`docs/agents.md`](docs/agents.md#know-before-you-rely-on-it).
+- **Required is required.** Blocking needs the check marked **Required** (Bitbucket Premium). On
+  other plans it reports but does not block.
+- PRs with more than 500 commits are blocked: their authors cannot all be checked.
+- What is classified is the merge-base → head diff. With more than one merge base, or a merge commit
+  that undoes a change a *rebase* strategy would replay, that is not all a merge brings in: allow
+  squash or merge commits only.
+- A decision is for a commit and its destination branch. Owners added to `ripple.yml` afterwards are
+  not asked about a commit already decided; push to the PRs that should follow it.
+- Overrides need a risk project, a status and at least one risk officer configured; until then
+  nobody can override.
+- Re-pairing rotates `K`, so commits decided earlier must be pushed again.
+- Forge storage makes editing an audit event detectable; it cannot prevent or prove a deletion.
+- Teamwork Graph is in Preview; newly linked teams can take a few minutes to appear.
+- Every downstream Jira project needs the configured consent issue type (default **Task**), or no
+  consent card can be created there.
 
 ## Repository layout
 
 ```
-apps/gate/         Bitbucket workspace app (merge check, PR panel in Svelte 5, web trigger)
-apps/brain/        Jira site app (web trigger, analysis queue consumer, Forge LLM, MCP tools)
-packages/contracts Wire contract v1, schemas, branded ids, Result, HMAC signing
-tests/             Cross-app and MCP end-to-end tests
-scripts/           Bundling, scope-boundary check, signed smoke request
-docs/              Agent interface specification
+apps/gate/          Bitbucket workspace app: merge check, PR panel (Svelte 5), web trigger
+apps/brain/         Jira site app: web trigger, analysis queue, Forge LLM, MCP gateway
+packages/contracts  Wire contract v1, schemas, branded ids, Result, HMAC signing and attestation
+tests/              Cross-app and MCP end-to-end tests; tests/verification: adversarial battery
+scripts/            Bundling, scope-boundary check, signed smoke request
+docs/               Agent interface specification
 ```
 
 Logic depends on the interfaces in `apps/*/src/ports.ts`; only `apps/*/src/forge/` imports
@@ -324,14 +354,14 @@ Logic depends on the interfaces in `apps/*/src/ports.ts`; only `apps/*/src/forge
 
 ## Development
 
-Requires Node 24 for the toolchain and Node 22 (via nvm) for the Forge CLI.
+Node 24+ for the toolchain, Node 22 (via nvm) for the Forge CLI.
 
 ```bash
 npm install
-npm run verify   # build contracts, typecheck, tests, no-any check, scope-boundary check, bundle
+npm run verify   # contracts build, typecheck, unit tests, verification battery, no-any, scope boundary, bundle
 ```
 
-Deploy (Forge uploads `dist/` as-is, so always bundle first):
+Deploy (Forge uploads `dist/` as-is, so bundle first):
 
 ```bash
 npm run bundle
@@ -339,23 +369,11 @@ cd apps/brain && npx forge deploy -e development --non-interactive
 cd apps/gate && npx forge deploy -e development --non-interactive
 ```
 
-Install both apps, then pair them:
-
-1. **Jira** → Apps → Ripple → **Generate pairing code**, and copy the connection string.
-2. **Bitbucket** → Workspace settings → Ripple → paste it → **Pair**. It shows
-   *Pairing Status: ACTIVE & VERIFIED*.
-3. **Jira** → Ripple: set the risk project, override status and risk officers.
-
-`RIPPLE_LLM_MODEL` (Brain, optional) picks the Forge LLM model. No other variable is used; the old
-`RIPPLE_*_API_URL` and `RIPPLE_SIGNING_KEY*` variables can be unset.
-
-After installing Gate, a workspace admin enables **Custom merge checks** and marks
-**Ripple blast-radius gate** as Required.
+Then install both apps and pair them as in [INSTALL.md](INSTALL.md#step-3-pair-gate-with-brain).
+`RIPPLE_LLM_MODEL` (Brain, optional) picks the Forge LLM model; no other variable is used.
 
 ---
 
 Built on Atlassian Forge for **Codegeist 2026** (Apps for Software Teams · Teamwork Graph).
 Everything runs on Atlassian infrastructure, but the app-to-app web trigger call counts as egress,
-so Ripple does not claim the *Runs on Atlassian* badge.
-
-[MIT](LICENSE)
+so Ripple does not claim the *Runs on Atlassian* badge. [MIT](LICENSE).
