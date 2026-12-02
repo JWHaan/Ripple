@@ -291,6 +291,58 @@ test('sign-off: Gate refusing the push is reported, never swallowed', async () =
   assert.deepEqual([down.status, down.body.error.code], [502, 'GATE_PUSH_FAILED']);
 });
 
+// --- RIPPLE-V3: the live roster at the moment of signing ----------------------
+
+test('sign-off (V3): an owner at analysis who has since left the team is refused SIGNER_REVOKED, and nothing is attested', async () => {
+  const h = brainHarness();
+  const { verdict } = await analyse(h);
+  const requirement = verdict.status === 'COMPLETE' ? verdict.signoffRequirements.find((entry) => entry.spaceKey === 'MPLAT') : undefined;
+  assert.ok(requirement?.roster.status === 'VERIFIED' && requirement.roster.members.some((member) => member.accountId === MIA.accountId), 'Mia owned MPLAT at analysis');
+  h.graph.members.set(MOBILE_TEAM.teamAri, [MO]);
+  const refused = await signoff(h, 'MPLAT', MIA);
+  assert.deepEqual([refused.status, refused.body.outcome, refused.body.reason], [200, 'REJECTED', 'SIGNER_REVOKED']);
+  assert.equal(h.gate.decisions.length, 0, 'no decision was signed or pushed');
+  // Whoever is still on the team signs as before.
+  assert.equal((await signoff(h, 'MPLAT', MO)).body.outcome, 'RECORDED');
+});
+
+test('sign-off (V3): an owner still on the live roster signs, and the decision carries a valid HMAC', async () => {
+  const h = brainHarness();
+  await analyse(h);
+  const result = await signoff(h, 'MPLAT', MIA);
+  assert.equal(result.body.outcome, 'RECORDED');
+  const [decision] = h.gate.decisions;
+  assert.ok(decision?.type === 'SIGNOFF');
+  assert.equal(attestationHolds(factsOf(decision), decision.attestation, [TEST_KEY]), true);
+});
+
+test('sign-off (V3): the live roster only narrows the analysed one; joining the team later grants nothing on this commit', async () => {
+  const h = brainHarness();
+  await analyse(h);
+  const NEWCOMER = person('712020:mob-new', 'Nia New');
+  h.graph.members.set(MOBILE_TEAM.teamAri, [MO, MIA, NEWCOMER]);
+  assert.equal((await signoff(h, 'MPLAT', NEWCOMER)).body.reason, 'NOT_ON_ROSTER');
+});
+
+test('sign-off (V3): a live roster that cannot be verified at signing fails closed for everyone, the project lead included', async () => {
+  const degradations: readonly [string, (h: BrainHarness) => void][] = [
+    ['the graph errors', (h) => void (h.graph.failure = { kind: 'FAILED', message: 'graph down' })],
+    ['the owning team comes back empty', (h) => void h.graph.members.set(MOBILE_TEAM.teamAri, [])],
+    ['the space lookup errors', (h) => void (h.spaces.failure = { kind: 'UNAVAILABLE', message: 'jira down' })],
+    ['the space is no longer visible', (h) => void h.spaces.spaces.delete(space('MPLAT'))],
+  ];
+  for (const [how, degrade] of degradations) {
+    for (const who of [MIA, MO]) {
+      const h = brainHarness();
+      await analyse(h);
+      degrade(h);
+      const refused = await signoff(h, 'MPLAT', who);
+      assert.deepEqual([refused.body.outcome, refused.body.reason], ['REJECTED', 'UNVERIFIABLE_DOWNSTREAM_OWNER'], `${how}: ${who.displayName}`);
+      assert.equal(h.gate.decisions.length, 0, `${how}: nothing pushed`);
+    }
+  }
+});
+
 test('accept-risk: the author files exactly one Jira ticket per commit and Gate is not told yet', async () => {
   const h = brainHarness();
   await analyse(h);

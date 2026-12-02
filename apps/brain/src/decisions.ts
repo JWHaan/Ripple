@@ -9,6 +9,9 @@
  *   - Whoever an AI agent petitioned for on this commit can never sign off on it either.
  *   - A sign-off must come from the VERIFIED roster of a space that requires one. A DEGRADED roster
  *     means ownership is unverified, so nobody signs, the project lead included.
+ *   - That roster is checked twice: the snapshot in the verdict, and the live roster resolved again
+ *     at the moment of signing. Someone removed since analysis is SIGNER_REVOKED; a live roster that
+ *     cannot be verified is UNVERIFIABLE_DOWNSTREAM_OWNER.
  *   - An override is REQUESTED here (author, or the changed service's space lead) and files a Jira
  *     ticket. Nothing is pushed to Gate until a risk officer moves that ticket; see override.ts.
  */
@@ -39,7 +42,8 @@ import {
 } from '@ripple/contracts';
 import { adfBullets, adfDocument, adfHeading, adfLink, adfParagraph, adfText } from './adf.ts';
 import { audit } from './audit.ts';
-import { signoffEligibility, subject, type Subject } from './eligibility.ts';
+import { isAuthorOrCoAuthor, signoffEligibility, subject, type Subject } from './eligibility.ts';
+import { liveMembership } from './ownership.ts';
 import { petitionedMeanwhile, sponsors } from './mcp/petition.ts';
 import { workspaceMatches } from './pairing.ts';
 import type { BrainDeps, TicketError } from './ports.ts';
@@ -67,6 +71,21 @@ export async function recordSignoff(deps: BrainDeps, key: AnalysisKey, spaceKey:
     return { kind: 'REJECTED', reason: eligible.reason };
   }
   if (deps.signingKey === null) return { kind: 'FAILED', message: 'Ripple is not paired with a Bitbucket workspace' };
+
+  // RIPPLE-V3: the roster in the verdict is a snapshot from analysis. Signing authority is what the
+  // live roster says now; the snapshot can only narrow it, never extend it.
+  const live = await liveMembership(deps, spaceKey, accountId);
+  if (live.status !== 'MEMBER') {
+    const reason = live.status === 'REVOKED' ? 'SIGNER_REVOKED' : 'UNVERIFIABLE_DOWNSTREAM_OWNER';
+    console.log(`${what} for ${logLabel(key)} refused: ${reason}${live.status === 'UNVERIFIABLE' ? ` (${live.why})` : ''}`);
+    return { kind: 'REJECTED', reason };
+  }
+  // The name may have changed since analysis: a co-author known only by name is checked against today's.
+  if (isAuthorOrCoAuthor(target.pullRequest, accountId, live.member.displayName)) {
+    console.log(`${what} for ${logLabel(key)} refused: AUTHOR_CANNOT_SIGN`);
+    return { kind: 'REJECTED', reason: 'AUTHOR_CANNOT_SIGN' };
+  }
+
   if (await petitionedMeanwhile(deps, key, accountId)) {
     console.log(`${what} for ${logLabel(key)} refused: PETITIONER_CANNOT_SIGN`);
     return { kind: 'REJECTED', reason: 'PETITIONER_CANNOT_SIGN' };

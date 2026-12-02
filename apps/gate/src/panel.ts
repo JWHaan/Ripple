@@ -165,6 +165,7 @@ const REJECTION_MESSAGES: Record<PanelActionRejection, string> = {
   AUTHOR_CANNOT_SIGN: 'The pull request author cannot sign off on their own change. You can request a risk override instead.',
   AUTHOR_UNKNOWN: 'The pull request author has no Atlassian account, so neither a sign-off nor an override can be checked against them. Somebody with an account has to open it.',
   NOT_ON_ROSTER: 'You are not among the people who may sign off for this space.',
+  SIGNER_REVOKED: 'You are no longer among the people who may sign off for this space.',
   PETITIONER_CANNOT_SIGN: 'An AI agent petitioned for this commit on your behalf, so you cannot also be the one who consents to it.',
   SPACE_NOT_REQUIRED: 'This space does not need a sign-off for this commit.',
   UNVERIFIABLE_DOWNSTREAM_OWNER:

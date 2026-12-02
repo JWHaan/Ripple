@@ -367,6 +367,8 @@ export type DecisionRejection =
   /** The author is not known, so author exclusion cannot be enforced. Fails closed. */
   | 'AUTHOR_UNKNOWN'
   | 'NOT_ON_ROSTER'
+  /** On the roster when the commit was analysed, but no longer on the space's live roster at sign-off. */
+  | 'SIGNER_REVOKED'
   /** An agent petitioned for this commit on this person's behalf; they cannot also be the consent. */
   | 'PETITIONER_CANNOT_SIGN'
   | 'SPACE_NOT_REQUIRED'

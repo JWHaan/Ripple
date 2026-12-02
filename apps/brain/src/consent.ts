@@ -170,6 +170,7 @@ const REASON_TEXT: Record<string, string> = {
   AUTHOR_CANNOT_SIGN: 'You wrote part of this change, so you cannot approve it.',
   PETITIONER_CANNOT_SIGN: 'An AI agent petitioned for this commit on your behalf, so you cannot also be the one who consents to it.',
   NOT_ON_ROSTER: 'You are not on the verified owner roster for this space.',
+  SIGNER_REVOKED: 'You are no longer on the owner roster for this space, so you cannot sign off for it.',
   UNVERIFIABLE_DOWNSTREAM_OWNER: 'Ownership of this space could not be verified, so nobody can approve it yet.',
   SPACE_NOT_REQUIRED: 'This space is not required to approve this change.',
   ANALYSIS_NOT_COMPLETE: 'The analysis for this commit is not complete.',
