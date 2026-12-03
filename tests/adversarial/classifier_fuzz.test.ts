@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest';
 import { MAX_DIFF_CHARS, impactOf, readDiff } from '../../apps/gate/src/impact.ts';
 import { RIPPLE_CONFIG_RULE, UNREAD_DIFF_RULE } from '../../apps/gate/src/noise-gate.ts';
 import { parseRippleYml } from '../../apps/gate/src/ripple-yml.ts';
-import { knownGap } from '../../tests/verification/harness.ts';
+import { knownGap } from '../verification/harness.ts';
 
 // --- fixtures -----------------------------------------------------------------------
 

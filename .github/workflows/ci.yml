@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # check:no-any runs `! rg ...`: without ripgrep the negation would turn "command not found" into a pass.
+      - name: Install ripgrep
+        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep && rg --version
+
+      - run: npm ci
+
+      # Typecheck, unit, verification and adversarial suites, no-any, scope boundary, bundle.
+      # Every step is chained with &&, so any failure fails the job.
+      - run: npm run verify

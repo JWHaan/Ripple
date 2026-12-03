@@ -12,7 +12,7 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ['test/adversarial/**/*.test.ts'],
+    include: ['tests/adversarial/**/*.test.ts'],
     // The apps log every decision. Set RIPPLE_LOGS=1 to see it.
     silent: process.env['RIPPLE_LOGS'] !== '1',
     testTimeout: 60_000,

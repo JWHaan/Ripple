@@ -20,8 +20,8 @@ import {
 } from '@ripple/contracts';
 import { describe, expect, test } from 'vitest';
 import { handleGateRequest } from '../../apps/gate/src/router.ts';
-import { BILLING_DEV, keyFor, knownGap, must, sha, signoffDecision, world, type SignoffDecision, type World } from '../../tests/verification/harness.ts';
-import { SHARED } from '../../tests/wiring.ts';
+import { BILLING_DEV, keyFor, knownGap, must, sha, signoffDecision, world, type SignoffDecision, type World } from '../verification/harness.ts';
+import { SHARED } from '../wiring.ts';
 
 const KEY = keyFor(sha('a'));
 const GENUINE = signoffDecision(KEY, BILLING_DEV, 'BILLING');

@@ -264,7 +264,7 @@ rebase and rogue-byte cases and the real Forge KVS adapter under a seeded schedu
 interleavings). Each open gap is a test named `[KNOWN GAP RIPPLE-Vn]` that fails the moment the gap
 closes, so this table cannot drift from the code.
 
-The offline stress suites in [`test/adversarial`](test/adversarial) (`npm run test:adversarial`)
+The offline stress suites in [`tests/adversarial`](tests/adversarial) (`npm run test:adversarial`)
 fuzz the classifier (path, unicode and diff-syntax tricks, content cloaking, 10k-file diffs) and the
 attestation (single-bit flips in every signed field, cross-tenant/repo/PR replay, canonical form).
 Their open gaps are named `[KNOWN GAP ADV-…]` the same way.
@@ -351,7 +351,7 @@ apps/gate/          Bitbucket workspace app: merge check, PR panel (Svelte 5), w
 apps/brain/         Jira site app: web trigger, analysis queue, Forge LLM, MCP gateway
 packages/contracts  Wire contract v1, schemas, branded ids, Result, HMAC signing and attestation
 tests/              Cross-app and MCP end-to-end tests; tests/verification: adversarial battery
-test/adversarial    Offline classifier fuzzing and attestation invariants
+tests/adversarial   Offline classifier fuzzing and attestation invariants
 scripts/            Bundling, scope-boundary check, signed smoke request
 docs/               Agent interface specification
 ```
@@ -361,7 +361,7 @@ Logic depends on the interfaces in `apps/*/src/ports.ts`; only `apps/*/src/forge
 
 ## Development
 
-Node 24+ for the toolchain, Node 22 (via nvm) for the Forge CLI.
+Node 24 (pinned in `.nvmrc`; run `nvm use`) for both the toolchain and the Forge CLI, which supports 22.x and 24.x only.
 
 ```bash
 npm install
