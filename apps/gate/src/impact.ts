@@ -145,7 +145,8 @@ export function impactOf(reading: DiffReading, rules: readonly DownstreamRule[])
   const { files, builtin, truncated } = reading;
   const matched = matchPaths(rules, touchedPaths(files));
   const matches: Matches = matched ?? new Map();
-  const findings = sortFindings([...builtin, ...(matched === null ? [UNMATCHED] : []), ...declaredPathFindings(files, matches)]);
+  const hasUnread = builtin.some((finding) => finding.ruleId === UNREAD_DIFF_RULE);
+  const findings = sortFindings([...builtin, ...(matched === null && !hasUnread ? [UNMATCHED] : []), ...declaredPathFindings(files, matches)]);
   const diff = summaryOf(files, findings, truncated);
   // Computed from the complete findings, never from the capped list, so the cap cannot change who is affected.
   const everything = diff.truncated || findings.some((finding) => finding.ruleId === RIPPLE_CONFIG_RULE || finding.ruleId === UNREAD_DIFF_RULE);

@@ -15,7 +15,7 @@
     <p class="empty">No cross-cutting surface was detected.</p>
   {:else}
     <ul>
-      {#each diff.findings as finding (finding.ruleId + finding.filePath)}
+      {#each diff.findings as finding, index (`${finding.ruleId}:${finding.filePath}:${index}`)}
         <li data-tone={SEVERITY_TONE[finding.severity]}>
           <div class="row">
             <code class="rule">{finding.ruleId}</code>

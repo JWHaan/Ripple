@@ -47,11 +47,13 @@ export async function loadBrainDeps(context: unknown, actAs: AccountId | null): 
   try {
     // Read on every call: a pairing that was just confirmed or removed must apply at once.
     const record = await store.getPairing();
+    const cloudId = cloudIdFromContext(context);
     return ok({
       store,
       queue,
       spaces: jiraSpaces,
-      graph: teamGraph(actAs, cloudIdFromContext(context)),
+      graph: teamGraph(actAs, cloudId),
+      graphAs: (actor) => teamGraph(actor, cloudId),
       // Optional model id only; the default is the first active model. Not a per-site setting.
       model: narrativeModel(process.env[LLM_MODEL_ENV]),
       gate: gateClient(record),

@@ -4,6 +4,7 @@
  * nothing here can change who must sign off.
  */
 import {
+  MAX_DOWNSTREAM_SPACES,
   decodeJson,
   parseSpaceKey,
   type DiffSummary,
@@ -81,18 +82,22 @@ export function validateNarrative(raw: string, input: NarrativeInput): Narrative
   const impacted = new Set<string>(input.impacted.map((space) => space.spaceKey));
   const dropped: DroppedClaim[] = [];
   const spaceImpacts: { spaceKey: SpaceKey; explanation: string }[] = [];
+  const seen = new Set<SpaceKey>();
   for (const claim of output.spaceImpacts) {
     const key = parseSpaceKey(claim.spaceKey);
     if (key === null || !impacted.has(key)) dropped.push({ kind: 'UNKNOWN_SPACE', spaceKey: claim.spaceKey });
     else if (IDENTIFIER.test(claim.explanation)) dropped.push({ kind: 'UNGROUNDED_REFERENCE', spaceKey: claim.spaceKey });
-    else spaceImpacts.push({ spaceKey: key, explanation: claim.explanation });
+    else if (!seen.has(key)) {
+      seen.add(key);
+      spaceImpacts.push({ spaceKey: key, explanation: claim.explanation });
+    }
   }
   return {
     narrative: {
       status: 'GROUNDED',
       summary: output.summary,
       breakingLikelihood: output.breakingLikelihood,
-      spaceImpacts,
+      spaceImpacts: spaceImpacts.slice(0, MAX_DOWNSTREAM_SPACES),
       droppedClaims: dropped.length,
     },
     dropped,

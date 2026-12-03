@@ -169,7 +169,7 @@
             <p>{narrative.summary}</p>
             {#if narrative.spaceImpacts.length > 0}
               <ul class="impacts">
-                {#each narrative.spaceImpacts as impact (impact.spaceKey)}
+                {#each narrative.spaceImpacts as impact, index (`${impact.spaceKey}:${index}`)}
                   <li><code>{impact.spaceKey}</code> {impact.explanation}</li>
                 {/each}
               </ul>

@@ -74,7 +74,7 @@ export async function recordSignoff(deps: BrainDeps, key: AnalysisKey, spaceKey:
 
   // RIPPLE-V3: the roster in the verdict is a snapshot from analysis. Signing authority is what the
   // live roster says now; the snapshot can only narrow it, never extend it.
-  const live = await liveMembership(deps, spaceKey, accountId);
+  const live = await liveMembership({ spaces: deps.spaces, graph: deps.graphAs(accountId) }, spaceKey, accountId);
   if (live.status !== 'MEMBER') {
     const reason = live.status === 'REVOKED' ? 'SIGNER_REVOKED' : 'UNVERIFIABLE_DOWNSTREAM_OWNER';
     console.log(`${what} for ${logLabel(key)} refused: ${reason}${live.status === 'UNVERIFIABLE' ? ` (${live.why})` : ''}`);

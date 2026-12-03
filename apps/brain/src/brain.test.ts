@@ -343,6 +343,21 @@ test('sign-off (V3): a live roster that cannot be verified at signing fails clos
   }
 });
 
+test('sign-off (C1): live roster uses the signing user via graphAs and fails without an acting user', async () => {
+  const h = brainHarness();
+  await analyse(h);
+  h.graph.actor = null;
+  const okWithActor = await signoff(h, 'MPLAT', MIA);
+  assert.equal(okWithActor.body.outcome, 'RECORDED');
+
+  const noActor = brainHarness();
+  await analyse(noActor);
+  noActor.deps = { ...noActor.deps, graphAs: () => noActor.graph.as(null) };
+  const refused = await signoff(noActor, 'MPLAT', MIA);
+  assert.deepEqual([refused.body.outcome, refused.body.reason], ['REJECTED', 'UNVERIFIABLE_DOWNSTREAM_OWNER']);
+  assert.equal(noActor.gate.decisions.length, 0);
+});
+
 test('accept-risk: the author files exactly one Jira ticket per commit and Gate is not told yet', async () => {
   const h = brainHarness();
   await analyse(h);

@@ -33,7 +33,7 @@ const resolver = new Resolver()
   .define<unknown, ConsentResolverApi['getConsent']['result']>('getConsent', async ({ context }) => {
     const { viewer, issueKey } = viewerAndIssue(context);
     if (viewer === null) return unavailable('Ripple could not identify you in this Jira session.');
-    const deps = await loadBrainDeps(context, null);
+    const deps = await loadBrainDeps(context, viewer);
     if (!deps.ok) return unavailable('Ripple could not read its configuration.');
     try {
       return await consentView(deps.value, issueKey, viewer);
@@ -46,7 +46,7 @@ const resolver = new Resolver()
     const { viewer, issueKey } = viewerAndIssue(context);
     const failed = (message: string) => ({ ok: false, message, view: unavailable(message) });
     if (viewer === null) return failed('Ripple could not identify you in this Jira session.');
-    const deps = await loadBrainDeps(context, null);
+    const deps = await loadBrainDeps(context, viewer);
     if (!deps.ok) return failed('Ripple could not read its configuration.');
     try {
       const result = await approveConsent(deps.value, issueKey, viewer, payload.headSha);

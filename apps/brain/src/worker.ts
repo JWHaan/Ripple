@@ -7,12 +7,15 @@
 import {
   CONTRACT_VERSION,
   attestVerdict,
+  decodeValue,
   errorMessage,
   isoNow,
   stableJson,
+  verdictSchema,
   type AnalysisErrorCode,
   type AnalysisKey,
   type AnalyzeRequest,
+  type CompleteVerdict,
   type ImpactedSpace,
   type RosterMember,
   type SignoffRequirement,
@@ -96,18 +99,33 @@ const MAX_STORED_BYTES = 235 * 1024;
 async function store(deps: BrainDeps, { key, pullRequest, diff, repo }: AnalyzeRequest, verdict: Verdict): Promise<Verdict | null> {
   const record = { state: 'COMPLETE' as const, v: CONTRACT_VERSION, key, pullRequest, diff, repo, updatedAt: isoNow(deps.now()) };
   let ended = verdict;
-  if (verdict.status === 'COMPLETE') {
+  if (ended.status === 'COMPLETE' && !decodeValue(verdictSchema, ended).ok) {
+    const fallback: CompleteVerdict = { ...ended, narrative: { status: 'UNAVAILABLE', reason: 'VALIDATION_REJECTED' } };
+    if (decodeValue(verdictSchema, fallback).ok) {
+      console.warn(`analysis of PR ${key.prId} @ ${key.headSha}: verdict failed schema check; falling back to UNAVAILABLE narrative`);
+      ended = fallback;
+    } else {
+      ended = {
+        v: CONTRACT_VERSION,
+        key,
+        analyzedAt: ended.analyzedAt,
+        status: 'FAILED',
+        error: { code: 'INTERNAL', message: 'The analysis verdict did not match the wire contract.', retryable: false },
+      };
+    }
+  }
+  if (ended.status === 'COMPLETE') {
     try {
-      const finished = await deps.store.finishAnalysis({ ...record, verdict });
-      return stableJson(finished.verdict) === stableJson(verdict) ? verdict : null;
+      const finished = await deps.store.finishAnalysis({ ...record, verdict: ended });
+      return stableJson(finished.verdict) === stableJson(ended) ? ended : null;
     } catch (cause) {
       console.error(`analysis of PR ${key.prId} @ ${key.headSha} could not be stored: ${errorMessage(cause)}`);
       // Trying again helps unless it is the size, and Gate has to learn which of the two it is.
-      const tooLarge = Buffer.byteLength(JSON.stringify({ ...record, verdict })) > MAX_STORED_BYTES;
+      const tooLarge = Buffer.byteLength(JSON.stringify({ ...record, verdict: ended })) > MAX_STORED_BYTES;
       const error = tooLarge
         ? { code: 'INTERNAL' as const, message: 'The analysis is too large to be stored: too many downstream spaces with too many members.', retryable: false }
         : { code: 'INTERNAL' as const, message: 'The analysis could not be stored.', retryable: true };
-      ended = { v: CONTRACT_VERSION, key, analyzedAt: verdict.analyzedAt, status: 'FAILED', error };
+      ended = { v: CONTRACT_VERSION, key, analyzedAt: ended.analyzedAt, status: 'FAILED', error };
     }
   }
   const known = await deps.store.getAnalysis(key);

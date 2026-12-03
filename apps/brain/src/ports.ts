@@ -221,6 +221,7 @@ export interface BrainDeps {
   readonly queue: JobQueue;
   readonly spaces: SpaceDirectory;
   readonly graph: TeamGraph;
+  readonly graphAs: (actor: AccountId | null) => TeamGraph;
   readonly model: NarrativeModel;
   readonly gate: GateClient;
   readonly tickets: RiskTickets;

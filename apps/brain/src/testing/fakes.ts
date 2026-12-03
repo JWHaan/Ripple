@@ -112,14 +112,38 @@ export class MemoryGraph implements TeamGraph {
   readonly userTeams = new Map<AccountId, TeamRef[]>();
   readonly members = new Map<TeamAri, RosterMember[]>();
   failure: GraphError | null = null;
+  actor: AccountId | null;
+  constructor(actor: AccountId | null = null) {
+    this.actor = actor;
+  }
+  private check(actor: AccountId | null): GraphError | null {
+    if (actor === null) return { kind: 'NO_ACTOR', message: 'no actor to impersonate' };
+    return this.failure;
+  }
+  as(actor: AccountId | null): TeamGraph {
+    return {
+      teamsForSpace: async (target) => {
+        const failure = this.check(actor);
+        return failure === null ? ok(this.spaceTeams.get(target.key) ?? []) : err(failure);
+      },
+      teamsForUser: async (accountId) => {
+        const failure = this.check(actor);
+        return failure === null ? ok(this.userTeams.get(accountId) ?? []) : err(failure);
+      },
+      membersOf: async (teamAri) => {
+        const failure = this.check(actor);
+        return failure === null ? ok(this.members.get(teamAri) ?? []) : err(failure);
+      },
+    };
+  }
   async teamsForSpace(target: JiraSpace): Promise<Result<readonly TeamRef[], GraphError>> {
-    return this.failure === null ? ok(this.spaceTeams.get(target.key) ?? []) : err(this.failure);
+    return this.as(this.actor).teamsForSpace(target);
   }
   async teamsForUser(accountId: AccountId): Promise<Result<readonly TeamRef[], GraphError>> {
-    return this.failure === null ? ok(this.userTeams.get(accountId) ?? []) : err(this.failure);
+    return this.as(this.actor).teamsForUser(accountId);
   }
   async membersOf(teamAri: TeamAri): Promise<Result<readonly RosterMember[], GraphError>> {
-    return this.failure === null ? ok(this.members.get(teamAri) ?? []) : err(this.failure);
+    return this.as(this.actor).membersOf(teamAri);
   }
 }
 
@@ -451,7 +475,7 @@ export const AUTHOR = person('712020:5fb4febc-facf-4d60-8076-a1c699000001', 'Ari
  */
 export function demoSite(): { spaces: MemorySpaces; graph: MemoryGraph } {
   const spaces = new MemorySpaces().add('PLAT', 'Platform Development').add('MPLAT', 'Mobile Platform', MO).add('MOB', 'Mobile Application', APP_LEAD);
-  const graph = new MemoryGraph();
+  const graph = new MemoryGraph(AUTHOR.accountId);
   graph.spaceTeams.set(space('MPLAT'), [MOBILE_TEAM]);
   graph.members.set(MOBILE_TEAM.teamAri, [MO, MIA]);
   graph.userTeams.set(APP_LEAD.accountId, [APP_TEAM, team('other')]);
@@ -477,7 +501,7 @@ export interface BrainHarness {
   reload(): Promise<void>;
 }
 
-type Parts = Pick<BrainDeps, 'queue' | 'spaces' | 'graph' | 'model' | 'gate' | 'tickets' | 'consentTasks' | 'comments'>;
+type Parts = Pick<BrainDeps, 'queue' | 'spaces' | 'graph' | 'graphAs' | 'model' | 'gate' | 'tickets' | 'consentTasks' | 'comments'>;
 
 function depsFor(store: MemoryBrainStore, parts: Parts, record: PairingRecord | null, clock: { now: Date }): BrainDeps {
   return {
@@ -506,7 +530,7 @@ export function brainHarness(options: { readonly pairing?: PairingState } = {}):
     state === 'UNPAIRED' ? null : { status: state, key: TEST_KEY, workspaceUuid: TEST_WS, gateUrl: TEST_GATE_URL, pairedAt: state === 'ACTIVE' ? PAIRED_AT : null };
   store.pairingRecord = record;
   store.clock = clock;
-  const parts = { queue, spaces, graph, model, gate, tickets, consentTasks, comments };
+  const parts: Parts = { queue, spaces, graph, graphAs: (actor) => graph.as(actor), model, gate, tickets, consentTasks, comments };
   const harness: BrainHarness = {
     deps: depsFor(store, parts, record, clock),
     store,
