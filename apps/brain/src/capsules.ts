@@ -12,7 +12,9 @@ import {
   reproduce,
   rerun,
   type Capsule,
+  type ConditionChange,
   type CustomerState,
+  type Exposure,
   type Phase,
   type RedactionPolicy,
   type Scenario,
@@ -95,7 +97,10 @@ export interface CapsuleQueue {
 export interface CapsuleCase {
   readonly failing: CustomerState;
   readonly baseline: CustomerState;
-  readonly population: () => Iterable<CustomerState>;
+  /** Every customer's raw state, for exposure. */
+  readonly population?: () => Iterable<CustomerState>;
+  /** Or the source counts exposure itself (a StoreRunner does). */
+  readonly exposure?: (setup: readonly ConditionChange[]) => Promise<Exposure>;
   readonly scenario: Scenario;
   readonly build: string;
 }
@@ -311,7 +316,7 @@ export async function runCapsuleJob(deps: CapsuleDeps, issueKey: JiraIssueKey, j
       issueKey,
       failing: source.failing,
       baseline: source.baseline,
-      population: source.population(),
+      ...(source.exposure !== undefined ? { exposure: source.exposure } : source.population !== undefined ? { population: source.population() } : {}),
       scenario: source.scenario,
       build: source.build,
       adapter: deps.source.adapter,

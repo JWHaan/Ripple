@@ -1,5 +1,6 @@
 /**
- * Reprobase Demo Lab (Jira global page): seed demo issues, build a customer, file a bug, reset.
+ * Reprobase Demo Lab (Jira global page): seed demo issues, build a customer, run it (a failure on
+ * 1.4 escalates to a Jira issue by itself), reset.
  * Everything it shows comes from the resolver; no model writes any of it.
  */
 import { invoke, router } from '@forge/bridge';
@@ -62,7 +63,7 @@ function liveBanner(): HTMLElement {
   return h('p', {
     className: 'notice',
     attrs: { role: 'status', 'data-tone': 'warn' },
-    text: 'Live mode is on: the capsule panel reads your own state export, so Seed demo and File as a bug are off. A Jira administrator can switch back to Demo Lab on the Ripple admin page. The Tenant Builder still runs against Ledgerly.',
+    text: 'Live mode is on: the capsule panel reads your own state export, so Seed demo and escalation are off. A Jira administrator can switch back to Demo Lab on the Ripple admin page. The Tenant Builder still runs against Ledgerly.',
   });
 }
 
@@ -104,7 +105,7 @@ function seedCard(current: Ready): HTMLElement {
           current.issues.map((issue) => {
             const open = h('button', { className: 'link', text: `${issue.issueKey} · ${issue.summary}`, attrs: { type: 'button' } });
             open.addEventListener('click', () => void router.open(issue.url));
-            return h('li', {}, [open, h('span', { className: 'hint', text: issue.source === 'seed' ? 'Seeded escalation' : 'Filed from the Tenant Builder' })]);
+            return h('li', {}, [open, h('span', { className: 'hint', text: issue.source === 'seed' ? 'Seeded escalation' : issue.source === 'store' ? 'Escalated from a store order' : 'Escalated from the Tenant Builder' })]);
           }),
         );
   return h('section', { className: 'card' }, [
@@ -149,13 +150,13 @@ function builderCard(current: Ready): HTMLElement {
         : h('p', { className: 'notice', attrs: { 'data-tone': 'danger' }, text: `Fails on ${run.build}: ${run.failure?.errorClass ?? 'Error'}: ${run.failure?.message ?? ''}` }),
     );
   }
-  const canFile = run !== null && !run.ok && run.build === '1.4';
-  nodes.push(
-    h('div', { className: 'row' }, [
-      button('File as a bug', () => void act('Filing…', () => call('fileBug', { state: view.state, projectKey: project })), 'primary', busy || !canFile || project === '' || current.mode === 'LIVE'),
-      h('span', { className: 'hint', text: canFile ? (project === '' ? 'Choose a project above first.' : `Opens an issue in ${project}, linked and ready to Reproduce.`) : 'Run on 1.4 first: only a failing customer can be filed.' }),
-    ]),
-  );
+  const escalation =
+    current.mode === 'LIVE'
+      ? 'Live mode is on, so failing runs are not escalated.'
+      : project === ''
+        ? 'Choose a project above, and a failing run on 1.4 escalates to a Jira issue by itself.'
+        : `A failing run on 1.4 opens an issue in ${project} by itself: linked to this customer, listing the differences from a healthy customer with personal data removed.`;
+  nodes.push(h('p', { className: 'hint', text: escalation }));
   nodes.push(conditionTable(view.conditions));
   return h('section', { className: 'card' }, nodes);
 }
@@ -234,8 +235,13 @@ async function runOn(build: string): Promise<void> {
   busy = true;
   render();
   try {
-    run = await call('runScenario', { state: builder.state, build });
-    if (run === null) notice = { tone: 'danger', text: 'Reprobase refused that run.' };
+    const result = await call('runScenario', { state: builder.state, build, projectKey: project });
+    run = result?.run ?? null;
+    if (result === null) notice = { tone: 'danger', text: 'Reprobase refused that run.' };
+    else if (result.escalation !== null) {
+      lab = result.escalation.view;
+      notice = { tone: result.escalation.ok ? 'ok' : 'danger', text: result.escalation.message };
+    }
   } catch {
     notice = { tone: 'danger', text: 'Reprobase could not be reached. Try again.' };
   } finally {

@@ -38,7 +38,7 @@ function fakeExport(overrides: Readonly<Record<string, Result<unknown, string>>>
         if (path === '/reprobase/v1/tenants') return ok(wire({ tenants: await demo.tenants() }));
         if (path === '/reprobase/v1/population') {
           const loaded = await demo.load(BUG1);
-          return ok(wire({ states: loaded === null ? [] : loaded.population() }));
+          return ok(wire({ states: loaded?.population === undefined ? [] : [...loaded.population()] }));
         }
         const id = /^\/reprobase\/v1\/tenants\/([^/]+)\/case$/.exec(path)?.[1];
         const loaded = id === undefined ? null : await demo.load(decodeURIComponent(id));
@@ -126,6 +126,7 @@ test('an export without a population still reproduces; it just counts no exposur
   const source = await liveSource(fakeExport({ '/reprobase/v1/population': err('HTTP 404') }));
   assert.ok(source.ok);
   const loaded = must(await source.value.load(BUG1));
+  assert.ok(loaded.population !== undefined);
   assert.deepEqual(loaded.population(), []);
 });
 

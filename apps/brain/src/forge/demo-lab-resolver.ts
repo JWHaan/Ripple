@@ -7,7 +7,7 @@ import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripp
 import { BUILDER_MAX_SEED } from '@ripple/demo-saas';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { builderView, fileBug, labView, resetDemo, runScenario, seedDemo, surprise, type DemoLabDeps } from '../demo-lab.ts';
+import { builderView, demoStore, fileBug, labView, placeOrder, resetDemo, runAndEscalate, seedDemo, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
 import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
 import { demoLabSource } from '../demo-lab.ts';
 import { capsuleDepsFor, currentMode } from './capsule-store.ts';
@@ -39,7 +39,8 @@ const unavailable = (message: string): DemoLabView => ({ status: 'UNAVAILABLE', 
 const failed = (message: string): DemoLabResult => ({ ok: false, message, view: unavailable(message) });
 
 async function deps(): Promise<DemoLabDeps> {
-  return { capsules: capsuleDepsFor(demoLabSource(demoLabStore)), lab: demoLabStore, jira: demoJira, mode: await currentMode(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
+  const store = demoStore();
+  return { capsules: capsuleDepsFor(demoLabSource(demoLabStore, store)), lab: demoLabStore, jira: demoJira, store, mode: await currentMode(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
 }
 
 async function act(context: unknown, name: string, run: (viewer: AccountId) => Promise<DemoLabResult>): Promise<DemoLabResult> {
@@ -81,14 +82,46 @@ const resolver = new Resolver()
     return viewerOf(context) === null || !decoded.ok ? null : surprise(await deps(), decoded.value.bug);
   })
   .define<unknown, DemoLabResolverApi['runScenario']['result']>('runScenario', async ({ context, payload }) => {
-    const decoded = decodeValue(z.object({ state: builderState, build }), payload);
-    return viewerOf(context) === null || !decoded.ok ? null : runScenario(decoded.value.state, decoded.value.build);
+    const viewer = viewerOf(context);
+    const decoded = decodeValue(z.object({ state: builderState, build, projectKey: z.string().max(20) }), payload);
+    if (viewer === null || !decoded.ok) return null;
+    try {
+      const result = await runAndEscalate(await deps(), decoded.value.state, decoded.value.build, decoded.value.projectKey, viewer);
+      if (result?.escalation) console.log(`demo lab escalation: ${result.escalation.message}`);
+      return result;
+    } catch (cause) {
+      console.error('demo lab runScenario failed', errorMessage(cause));
+      return null;
+    }
   })
   .define<unknown, DemoLabResolverApi['fileBug']['result']>('fileBug', async ({ context, payload }) =>
     act(context, 'fileBug', async (viewer) => {
       const decoded = decodeValue(z.object({ state: builderState, projectKey }), payload);
       return decoded.ok ? fileBug(await deps(), decoded.value.state, decoded.value.projectKey, viewer) : failed('Unreadable builder state.');
     }),
-  );
+  )
+  .define<unknown, DemoLabResolverApi['getStore']['result']>('getStore', async ({ context }) => {
+    if (viewerOf(context) === null) return null;
+    try {
+      return await storeView(await deps());
+    } catch (cause) {
+      console.error('demo lab getStore failed', errorMessage(cause));
+      return null;
+    }
+  })
+  .define<unknown, DemoLabResolverApi['placeOrder']['result']>('placeOrder', async ({ context, payload }) => {
+    const viewer = viewerOf(context);
+    const decoded = decodeValue(z.object({ customer: z.string().min(1).max(120), triggers: z.array(z.string().max(120)).max(20), projectKey }), payload);
+    if (viewer === null) return { ...failed(NOT_SIGNED_IN), run: null, issueKey: null };
+    if (!decoded.ok) return { ...failed('Unreadable order.'), run: null, issueKey: null };
+    try {
+      const result = await placeOrder(await deps(), decoded.value, viewer);
+      console.log(`demo lab placeOrder: ${result.message}`);
+      return result;
+    } catch (cause) {
+      console.error('demo lab placeOrder failed', errorMessage(cause));
+      return { ...failed('Reprobase hit an internal error.'), run: null, issueKey: null };
+    }
+  });
 
 export const demoLabResolver = resolver.getDefinitions();

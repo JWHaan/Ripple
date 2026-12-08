@@ -3,16 +3,22 @@
  *
  * - Seed demo opens one Jira issue per seeded escalation in a project the judge picks, each already
  *   linked to its customer, so the capsule panel is one press away.
- * - The Tenant Builder starts from a healthy customer; the judge changes settings, runs a bug's
- *   scenario, and files the result as a Jira issue when it fails. Reproduce then has to find which
- *   of the judge's changes matter.
+ * - The Tenant Builder starts from a healthy customer; the judge changes settings and picks
+ *   triggers, and runs a bug's scenario. A failing run on 1.4 escalates by itself: a Jira issue,
+ *   linked to the customer, listing the differences from a healthy customer with personal data
+ *   removed. Reproduce then has to find which of them matter.
+ * - A store order (Track A's screen calls `placeOrder`) escalates the same way, through the
+ *   StoreRunner. Until the store lands, Ledgerly is the store.
+ * - Escalations store ids only (the builder's setup, or a customer id and trigger ids). The state is
+ *   rebuilt when someone presses Reproduce, and redacted before anything about it is written.
  * - Reset clears every Demo Lab issue's run and capsule, so the demo can be replayed. It deletes no
  *   Jira issue and no customer.
  *
  * No Forge imports: `forge/demo-lab-store.ts`, `forge/demo-jira.ts` and the resolver are the adapters.
  */
-import type { CustomerState } from '@ripple/capsule';
-import { type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
+import { createHash } from 'node:crypto';
+import { adapterOf, conditionDelta, isTrigger, normaliseMessage, redactState, storeExposure, type ConditionChange, type CustomerState, type StateAdapter, type StoreRunner } from '@ripple/capsule';
+import { stableJson, type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
 import {
   BUG_IDS,
   BUGS,
@@ -24,17 +30,19 @@ import {
   exportState,
   generatePopulation,
   ledgerlyAdapter,
+  ledgerlyStore,
   normaliseOverrides,
   RECORD_FIELDS,
   runBuilder,
   surpriseOverrides,
   type BugId,
   type Escalation,
+  type RawTenant,
 } from '@ripple/demo-saas';
-import { adfDocument, adfParagraph, adfText } from './adf.ts';
+import { adfBullets, adfDocument, adfParagraph, adfText } from './adf.ts';
 import { CAPSULE_JOB_STALE_MS, type CapsuleCase, type CapsuleDeps, type CapsuleSource } from './capsules.ts';
-import type { AdfDocument } from './types.ts';
-import type { BuilderRun, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, ReprobaseMode } from './ui-contract.ts';
+import type { AdfBlock, AdfDocument } from './types.ts';
+import type { BuilderRun, BuilderRunResult, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, OrderResult, ReprobaseMode, StoreView } from './ui-contract.ts';
 
 interface DemoCase {
   readonly id: string;
@@ -63,6 +71,7 @@ export const DEMO_LAB_STORAGE = {
 /** A customer made in the Tenant Builder: a healthy Ledgerly customer plus the judge's changes. */
 export interface BuiltTenant {
   readonly id: string;
+  readonly kind?: 'builder';
   readonly bug: BugId;
   readonly seed: number;
   readonly overrides: Readonly<Record<string, number>>;
@@ -71,20 +80,36 @@ export interface BuiltTenant {
   readonly createdAt: string;
 }
 
+/** A store customer and the triggers picked for the failing order. Ids only: the state is rebuilt from the store. */
+export interface StoreTenant {
+  readonly id: string;
+  readonly kind: 'store';
+  readonly customer: string;
+  readonly triggers: readonly string[];
+  readonly build: string;
+  /** What the customer picker showed, e.g. "Northwind Freight (enterprise)". */
+  readonly label: string;
+  readonly createdBy: AccountId;
+  readonly createdAt: string;
+}
+
+export type DemoTenant = BuiltTenant | StoreTenant;
+const isStoreTenant = (tenant: DemoTenant): tenant is StoreTenant => tenant.kind === 'store';
+
 export interface DemoIssue {
   readonly issueKey: JiraIssueKey;
   readonly url: string;
   readonly summary: string;
   readonly customer: string;
   readonly tenantId: string;
-  readonly source: 'seed' | 'builder';
+  readonly source: 'seed' | 'builder' | 'store';
   readonly createdAt: string;
 }
 
 export interface DemoLabStore {
-  listTenants(): Promise<readonly BuiltTenant[]>;
-  getTenant(id: string): Promise<BuiltTenant | null>;
-  putTenant(tenant: BuiltTenant): Promise<void>;
+  listTenants(): Promise<readonly DemoTenant[]>;
+  getTenant(id: string): Promise<DemoTenant | null>;
+  putTenant(tenant: DemoTenant): Promise<void>;
   listIssues(): Promise<readonly DemoIssue[]>;
   putIssue(issue: DemoIssue): Promise<void>;
   /** True for the first caller only. */
@@ -109,6 +134,8 @@ export interface DemoLabDeps {
   readonly capsules: CapsuleDeps;
   readonly lab: DemoLabStore;
   readonly jira: DemoJira;
+  /** Where store orders run. Ledgerly until Track A's store lands. */
+  readonly store: StoreRunner;
   /** In Live mode the capsule panel reads the site's export, so new demo issues would not reproduce. */
   readonly mode: ReprobaseMode;
   /** In [0, 1). Only picks Surprise me seeds. */
@@ -131,26 +158,47 @@ function seededCustomers(): readonly CapsuleTenantOption[] {
   return seededOptions;
 }
 
+let rawPopulation: readonly RawTenant[] | null = null;
 let population: readonly CustomerState[] | null = null;
 function seededPopulation(): readonly CustomerState[] {
-  population ??= generatePopulation().map(exportState);
+  rawPopulation ??= generatePopulation();
+  population ??= rawPopulation.map(exportState);
   return population;
+}
+
+let store: StoreRunner | null = null;
+/** Ledgerly as the store, over the same seeded population. */
+export function demoStore(): StoreRunner {
+  rawPopulation ??= generatePopulation();
+  store ??= ledgerlyStore(rawPopulation);
+  return store;
+}
+
+/** Ledgerly's own scenarios run on Ledgerly; the store's one scenario runs on the store. */
+export function demoAdapter(runner: StoreRunner): StateAdapter {
+  const onStore = adapterOf(runner);
+  return {
+    builds: [...new Set([...ledgerlyAdapter.builds, ...runner.builds])],
+    run: (state, scenario, build) => (scenario.id === runner.scenario.id ? onStore.run(state, scenario, build) : ledgerlyAdapter.run(state, scenario, build)),
+  };
 }
 
 const overridesOf = (record: Readonly<Record<string, number>>): Map<string, number> => new Map(Object.entries(record));
 
-function builtOption(tenant: BuiltTenant): CapsuleTenantOption {
-  const changed = Object.keys(tenant.overrides).length;
-  return { id: tenant.id, label: `${tenant.customer} (built)`, summary: `${bugTitle(tenant.bug)} · ${changed} setting${changed === 1 ? '' : 's'} changed` };
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function builtOption(tenant: DemoTenant, runner: StoreRunner): CapsuleTenantOption {
+  if (isStoreTenant(tenant)) return { id: tenant.id, label: `${tenant.label} (store)`, summary: `${runner.scenario.title} · ${plural(tenant.triggers.length, 'trigger')}` };
+  return { id: tenant.id, label: `${tenant.customer} (built)`, summary: `${bugTitle(tenant.bug)} · ${plural(Object.keys(tenant.overrides).length, 'setting')} changed` };
 }
 
-/** Seeded escalations first, then the Tenant Builder's customers. */
-export function demoLabSource(lab: DemoLabStore): CapsuleSource {
+/** Seeded escalations first, then the Tenant Builder's customers and store orders. */
+export function demoLabSource(lab: DemoLabStore, runner: StoreRunner = demoStore()): CapsuleSource {
   return {
-    adapter: ledgerlyAdapter,
+    adapter: demoAdapter(runner),
     recordFields: RECORD_FIELDS,
     async tenants() {
-      return [...seededCustomers(), ...(await lab.listTenants()).map(builtOption)];
+      return [...seededCustomers(), ...(await lab.listTenants()).map((tenant) => builtOption(tenant, runner))];
     },
     async load(tenantId: string): Promise<CapsuleCase | null> {
       const demo = DEMO_CASES.find((entry) => entry.id === tenantId);
@@ -160,6 +208,12 @@ export function demoLabSource(lab: DemoLabStore): CapsuleSource {
       }
       const built = await lab.getTenant(tenantId);
       if (built === null) return null;
+      if (isStoreTenant(built)) {
+        const failing = await runner.snapshot(built.customer, built.triggers);
+        const baseline = failing === null ? null : await runner.baseline(failing.plan);
+        if (failing === null || baseline === null) return null;
+        return { failing, baseline, exposure: storeExposure(runner, built.customer), scenario: runner.scenario, build: built.build };
+      }
       const made = buildCase({ bug: built.bug, seed: built.seed, overrides: overridesOf(built.overrides) }, built.id);
       return { failing: exportState(made.failing), baseline: exportState(made.baseline), population: seededPopulation, scenario: made.scenario, build: made.build };
     },
@@ -192,23 +246,60 @@ async function answer(deps: DemoLabDeps, ok: boolean, message: string): Promise<
 }
 
 /** What the customer wrote in. Plain words, no customer data. */
-const REPORTS: Readonly<Record<BugId, string>> = {
+export const REPORTS: Readonly<Record<BugId, string>> = {
   bug1: 'Our first approver cannot sign off invoice INV-1042 (12,500.00): they get an error page every time. Smaller invoices go through, and nothing changed on our side that we know of.',
   bug2: 'Our external auditor exported the invoices of one legal entity, and the file includes invoices from our other entity. This is a compliance problem for us.',
   bug3: 'Invoice INV-1042 (12,500.00) was approved by one person, but our policy needs two approvers. The approver says they only clicked Approve.',
 };
 
-function description(customer: string, bug: BugId, extra: readonly string[]): AdfDocument {
+/** The differences between a failing customer and a healthy one, as the capsule panel will label them. */
+export interface StrippedDifferences {
+  readonly setup: readonly string[];
+  readonly triggers: readonly string[];
+}
+
+/**
+ * Raw states go in and only redacted labels come out: both sides are redacted with the capsule's
+ * own policy before they are compared, so secrets are gone and personal values are fake.
+ */
+export async function strippedDifferences(deps: DemoLabDeps, failing: CustomerState, baseline: CustomerState): Promise<StrippedDifferences> {
+  const policy = { key: await deps.capsules.redactionKey(), recordFields: deps.capsules.source.recordFields };
+  const delta = conditionDelta(redactState(failing, policy).state, redactState(baseline, policy).state);
+  const line = (change: ConditionChange): string => {
+    if (change.to === null) return `${change.from?.label ?? change.id} (absent)`;
+    return change.from === null ? change.to.label : `${change.to.label} (healthy: ${change.from.label})`;
+  };
+  return { setup: delta.filter((change) => !isTrigger(change)).map(line), triggers: delta.filter(isTrigger).map(line) };
+}
+
+interface IssueText {
+  readonly customer: string;
+  readonly report: string;
+  /** e.g. "ExpectationFailed: Invoice <id> is approved, expected pending", ids and numbers replaced. */
+  readonly failure: string | null;
+  readonly build: string;
+  readonly differences: StrippedDifferences;
+}
+
+function description(text: IssueText): AdfDocument {
+  const { setup, triggers } = text.differences;
+  const total = setup.length + triggers.length;
+  const list = (title: string, lines: readonly string[]): AdfBlock[] => (lines.length === 0 ? [] : [adfParagraph(adfText(`${title} (${lines.length})`, true)), adfBullets(lines.map((line) => [adfText(line)]))]);
   return adfDocument([
-    adfParagraph(adfText('Customer: ', true), adfText(customer)),
-    adfParagraph(adfText(REPORTS[bug])),
-    ...extra.map((line) => adfParagraph(adfText(line))),
+    adfParagraph(adfText('Customer: ', true), adfText(text.customer)),
+    adfParagraph(adfText(text.report)),
+    ...(text.failure === null ? [] : [adfParagraph(adfText(`Fails on build ${text.build}: `, true), adfText(text.failure))]),
+    adfParagraph(adfText(`${plural(total, 'difference')} from a healthy customer, personal data removed. Reprobase finds which of them matter.`)),
+    ...list('Hidden setup', setup),
+    ...list('Triggers, simulated', triggers),
     adfParagraph(adfText('Reprobase Demo Lab: ', true), adfText('open the Reprobase capsule panel on this issue and press Reproduce.')),
   ]);
 }
 
-async function openIssue(deps: DemoLabDeps, projectKey: string, input: { readonly tenantId: string; readonly customer: string; readonly summary: string; readonly bug: BugId; readonly source: DemoIssue['source']; readonly extra: readonly string[] }, viewer: AccountId): Promise<Result<DemoIssue, string>> {
-  const created = await deps.jira.createIssue({ projectKey, summary: input.summary, description: description(input.customer, input.bug, input.extra), labels: [DEMO_LABEL] });
+const failureLine = (failure: { readonly errorClass: string; readonly message: string }): string => `${failure.errorClass}: ${normaliseMessage(failure.message)}`;
+
+async function openIssue(deps: DemoLabDeps, projectKey: string, input: { readonly tenantId: string; readonly customer: string; readonly summary: string; readonly source: DemoIssue['source']; readonly text: IssueText }, viewer: AccountId): Promise<Result<DemoIssue, string>> {
+  const created = await deps.jira.createIssue({ projectKey, summary: input.summary, description: description(input.text), labels: [DEMO_LABEL] });
   if (!created.ok) return created;
   const at = deps.capsules.now().toISOString();
   await deps.capsules.store.putLink({ issueKey: created.value.issueKey, tenantId: input.tenantId, linkedBy: viewer, linkedAt: at });
@@ -229,7 +320,13 @@ export async function seedDemo(deps: DemoLabDeps, projectKey: string, viewer: Ac
   for (const demo of DEMO_CASES) {
     const customer = customers.find((option) => option.id === demo.id)?.label ?? demo.id;
     const summary = `${customer}: ${bugTitle(demo.bug)}`;
-    const issue = await openIssue(deps, projectKey, { tenantId: demo.id, customer, summary, bug: demo.bug, source: 'seed', extra: [] }, viewer);
+    const esc = escalation(demo.bug, demo.seed);
+    const failing = exportState(esc.failing);
+    const outcome = ledgerlyAdapter.run(failing, esc.scenario, esc.build);
+    const failure = outcome instanceof Promise || outcome.ok ? null : failureLine(outcome.failure);
+    const differences = await strippedDifferences(deps, failing, exportState(esc.baseline));
+    const text: IssueText = { customer, report: REPORTS[demo.bug], failure, build: esc.build, differences };
+    const issue = await openIssue(deps, projectKey, { tenantId: demo.id, customer, summary, source: 'seed', text }, viewer);
     if (!issue.ok) {
       // Nothing opened yet: let the next try start clean. Otherwise keep the claim, so no issue is doubled.
       if (opened === 0) await deps.lab.releaseSeed(projectKey);
@@ -291,24 +388,118 @@ export function runScenario(state: BuilderState, build: string): BuilderRun | nu
   return outcome.ok ? { build, ok: true, failure: null } : { build, ok: false, failure: outcome.failure };
 }
 
-/** Files the built customer as a Jira issue, linked and ready to Reproduce. Only when it fails. */
+// --- escalation ----------------------------------------------------------------------------------
+
+/** The build customers are on. A failing run on it escalates; the other build is the fix. */
+export const ESCALATION_BUILD = '1.4';
+
+/** The same setup always gets the same id, so escalating it again finds the issue already open. */
+function escalationId(prefix: 'built' | 'store', identity: unknown): string {
+  return `${prefix}-${createHash('sha256').update(`reprobase/escalation/v1\n${stableJson(identity)}`, 'utf8').digest('hex').slice(0, 12)}`;
+}
+
+interface EscalationInput {
+  readonly tenant: DemoTenant;
+  readonly summary: string;
+  readonly source: DemoIssue['source'];
+  readonly text: Omit<IssueText, 'differences'>;
+  /** Raw. Only redacted labels of their differences are written anywhere. */
+  readonly failing: CustomerState;
+  readonly baseline: CustomerState;
+}
+
+type Escalated = { readonly issue: DemoIssue; readonly created: boolean };
+
+async function escalate(deps: DemoLabDeps, projectKey: string, input: EscalationInput, viewer: AccountId): Promise<Result<Escalated, string>> {
+  const open = (await deps.lab.listIssues()).find((issue) => issue.tenantId === input.tenant.id);
+  if (open !== undefined) return { ok: true, value: { issue: open, created: false } };
+  const differences = await strippedDifferences(deps, input.failing, input.baseline);
+  // Stored before the issue, so the panel can resolve the link the moment the issue exists.
+  await deps.lab.putTenant(input.tenant);
+  const issue = await openIssue(deps, projectKey, { tenantId: input.tenant.id, customer: input.text.customer, summary: input.summary, source: input.source, text: { ...input.text, differences } }, viewer);
+  return issue.ok ? { ok: true, value: { issue: issue.value, created: true } } : issue;
+}
+
+function escalatedMessage(escalated: Escalated): string {
+  return escalated.created ? `Escalated as ${escalated.issue.issueKey}. Open it and press Reproduce.` : `Already escalated as ${escalated.issue.issueKey}.`;
+}
+
+/** Escalates the built customer: a Jira issue, linked and ready to Reproduce. Only when it fails. */
 export async function fileBug(deps: DemoLabDeps, state: BuilderState, projectKey: string, viewer: AccountId): Promise<DemoLabResult> {
   if (deps.mode === 'LIVE') return answer(deps, false, LIVE_REFUSAL);
   if (!PROJECT_KEY.test(projectKey)) return answer(deps, false, 'Pick a project.');
   const setup = setupOf(state);
-  const build = '1.4';
+  const build = ESCALATION_BUILD;
   const outcome = runBuilder(setup, build);
-  if (outcome.ok) return answer(deps, false, `This customer passes on ${build}, so there is no bug to file.`);
+  if (outcome.ok) return answer(deps, false, `This customer passes on ${build}, so there is nothing to escalate.`);
 
-  const profiles = escalationProfiles(setup.bug, setup.seed);
-  const id = `built-${deps.capsules.newId().replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase()}`;
-  const customer = `${profiles.company} (${profiles.plan})`;
-  const tenant: BuiltTenant = { id, bug: setup.bug, seed: setup.seed, overrides: Object.fromEntries(setup.overrides), customer, createdBy: viewer, createdAt: deps.capsules.now().toISOString() };
-  const changed = setup.overrides.size;
-  const extra = [`Fails on build ${build} with ${outcome.failure.errorClass}. Built in the Tenant Builder with ${changed} setting${changed === 1 ? '' : 's'} changed from a healthy customer.`];
-  // Stored before the issue, so the panel can resolve the link the moment the issue exists.
-  await deps.lab.putTenant(tenant);
-  const issue = await openIssue(deps, projectKey, { tenantId: id, customer: `${customer}, built`, summary: `${customer}: ${bugTitle(setup.bug)}`, bug: setup.bug, source: 'builder', extra }, viewer);
-  if (!issue.ok) return answer(deps, false, `Jira refused the issue: ${issue.error}`);
-  return answer(deps, true, `Filed ${issue.value.issueKey}. Open it and press Reproduce.`);
+  const overrides = Object.fromEntries([...setup.overrides].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const id = escalationId('built', { bug: setup.bug, seed: setup.seed, overrides });
+  const made = buildCase(setup, id);
+  const customer = `${made.company} (${made.plan})`;
+  const tenant: BuiltTenant = { id, bug: setup.bug, seed: setup.seed, overrides, customer, createdBy: viewer, createdAt: deps.capsules.now().toISOString() };
+  const escalated = await escalate(deps, projectKey, {
+    tenant,
+    summary: `${customer}: ${bugTitle(setup.bug)}`,
+    source: 'builder',
+    text: { customer: `${customer}, built`, report: REPORTS[setup.bug], failure: failureLine(outcome.failure), build },
+    failing: exportState(made.failing),
+    baseline: exportState(made.baseline),
+  }, viewer);
+  if (!escalated.ok) return answer(deps, false, `Jira refused the issue: ${escalated.error}`);
+  return answer(deps, true, escalatedMessage(escalated.value));
+}
+
+/** Runs the built customer; a failure on the customers' build escalates by itself when a project is picked. */
+export async function runAndEscalate(deps: DemoLabDeps, state: BuilderState, build: string, projectKey: string, viewer: AccountId): Promise<BuilderRunResult | null> {
+  const run = runScenario(state, build);
+  if (run === null) return null;
+  if (run.ok || build !== ESCALATION_BUILD || deps.mode === 'LIVE' || !PROJECT_KEY.test(projectKey)) return { run, escalation: null };
+  return { run, escalation: await fileBug(deps, state, projectKey, viewer) };
+}
+
+// --- the store -----------------------------------------------------------------------------------
+
+/** What Track A's "Break the store" screen needs: customers, the trigger menu, the builds. */
+export async function storeView(deps: DemoLabDeps): Promise<StoreView> {
+  return {
+    scenario: deps.store.scenario.title,
+    customers: (await deps.store.customers()).map((customer) => ({ id: customer.id, label: customer.label, plan: customer.plan })),
+    triggers: deps.store.triggers.map((option) => ({ id: option.id, label: option.label })),
+    builds: deps.store.builds,
+  };
+}
+
+/**
+ * Places an order as a store customer with the picked triggers, on the customers' build. A failure
+ * escalates: a Jira issue linked to that customer, with the stripped differences. The issue stores
+ * the customer id and trigger ids only.
+ */
+export async function placeOrder(deps: DemoLabDeps, input: { readonly customer: string; readonly triggers: readonly string[]; readonly projectKey: string }, viewer: AccountId): Promise<OrderResult> {
+  const reply = async (ok: boolean, message: string, run: BuilderRun | null, issueKey: string | null): Promise<OrderResult> => ({ ...(await answer(deps, ok, message)), run, issueKey });
+  if (deps.mode === 'LIVE') return reply(false, LIVE_REFUSAL, null, null);
+  if (!PROJECT_KEY.test(input.projectKey)) return reply(false, 'Pick a project.', null, null);
+  const triggers = [...new Set(input.triggers)].sort();
+  const build = ESCALATION_BUILD;
+  const failing = await deps.store.snapshot(input.customer, triggers);
+  if (failing === null) return reply(false, 'The store does not know that customer or trigger.', null, null);
+  const outcome = await deps.store.run(failing, build);
+  if (outcome.ok) return reply(true, `The order went through on ${build}.`, { build, ok: true, failure: null }, null);
+  const run: BuilderRun = { build, ok: false, failure: { errorClass: outcome.failure.errorClass, message: outcome.failure.message } };
+  const baseline = await deps.store.baseline(failing.plan);
+  if (baseline === null) return reply(false, `The store has no healthy customer on the ${failing.plan} plan to compare with.`, run, null);
+
+  const listed = (await deps.store.customers()).find((customer) => customer.id === input.customer);
+  const label = listed === undefined ? input.customer : `${listed.label} (${listed.plan})`;
+  const tenant: StoreTenant = { id: escalationId('store', { customer: input.customer, triggers, build }), kind: 'store', customer: input.customer, triggers, build, label, createdBy: viewer, createdAt: deps.capsules.now().toISOString() };
+  const escalated = await escalate(deps, input.projectKey, {
+    tenant,
+    summary: `${label}: ${deps.store.scenario.title} fails`,
+    source: 'store',
+    text: { customer: label, report: `"${deps.store.scenario.title}" failed for this customer.`, failure: failureLine(outcome.failure), build },
+    failing,
+    baseline,
+  }, viewer);
+  if (!escalated.ok) return reply(false, `The order failed, but Jira refused the issue: ${escalated.error}`, run, null);
+  return reply(true, escalatedMessage(escalated.value), run, escalated.value.issue.issueKey);
 }

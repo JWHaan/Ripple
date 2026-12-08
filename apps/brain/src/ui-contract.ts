@@ -234,7 +234,7 @@ export interface DemoIssueView {
   readonly url: string;
   readonly summary: string;
   readonly customer: string;
-  readonly source: 'seed' | 'builder';
+  readonly source: 'seed' | 'builder' | 'store';
 }
 
 export type DemoLabView =
@@ -252,14 +252,34 @@ export type DemoLabView =
 
 export type DemoLabResult = { readonly ok: boolean; readonly message: string; readonly view: DemoLabView };
 
+/** A builder run, and the escalation it caused when it failed on the customers' build. */
+export interface BuilderRunResult {
+  readonly run: BuilderRun;
+  readonly escalation: DemoLabResult | null;
+}
+
+/** What a "Break the store" screen shows: the customers, the trigger menu (all simulated), the builds. */
+export interface StoreView {
+  readonly scenario: string;
+  readonly customers: readonly { readonly id: string; readonly label: string; readonly plan: string }[];
+  readonly triggers: readonly { readonly id: string; readonly label: string }[];
+  readonly builds: readonly string[];
+}
+
+/** An order placed as a store customer; a failure is escalated and names the issue. */
+export type OrderResult = DemoLabResult & { readonly run: BuilderRun | null; readonly issueKey: string | null };
+
 export interface DemoLabResolverApi {
   readonly getLab: { readonly payload: Record<string, never>; readonly result: DemoLabView };
   readonly seed: { readonly payload: { readonly projectKey: string }; readonly result: DemoLabResult };
   readonly reset: { readonly payload: Record<string, never>; readonly result: DemoLabResult };
   readonly builder: { readonly payload: { readonly state: BuilderState }; readonly result: BuilderView | null };
   readonly surprise: { readonly payload: { readonly bug: DemoBug }; readonly result: BuilderView | null };
-  readonly runScenario: { readonly payload: { readonly state: BuilderState; readonly build: string }; readonly result: BuilderRun | null };
+  /** A failing run on 1.4 escalates by itself when `projectKey` names a project (empty: just run). */
+  readonly runScenario: { readonly payload: { readonly state: BuilderState; readonly build: string; readonly projectKey: string }; readonly result: BuilderRunResult | null };
   readonly fileBug: { readonly payload: { readonly state: BuilderState; readonly projectKey: string }; readonly result: DemoLabResult };
+  readonly getStore: { readonly payload: Record<string, never>; readonly result: StoreView | null };
+  readonly placeOrder: { readonly payload: { readonly customer: string; readonly triggers: readonly string[]; readonly projectKey: string }; readonly result: OrderResult };
 }
 
 // --- Reprobase admin (src/ui/admin, Reprobase section) ----------------------------------------
