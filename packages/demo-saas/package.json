@@ -1,0 +1,17 @@
+{
+  "name": "@ripple/demo-saas",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ledgerly: the Reprobase Demo Lab app. A multitenant invoicing and approvals SaaS with planted bugs, written as pure in-process TypeScript.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@ripple/capsule": "0.1.0",
+    "zod": "4.6.7"
+  }
+}

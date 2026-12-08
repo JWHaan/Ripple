@@ -1,0 +1,17 @@
+{
+  "name": "@ripple/capsule",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Reprobase capsules: customer state format, delta debugging, failure signatures. Pure logic, no Forge imports, no I/O.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@ripple/contracts": "1.0.0",
+    "zod": "4.6.7"
+  }
+}

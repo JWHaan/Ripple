@@ -66,9 +66,12 @@ npm run verify
 
 ### 4.1 Shrink run inside a Brain queue consumer (target: whole capsule under 10 s)
 
-- **Open.** `packages/capsule` and `packages/demo-saas` do not exist yet. Time this once bug 1 shrinks
-  in a unit test (exit check for 8–9 Dec). Measure both the pure `ddmin` time under `node --test` and
-  one real run inside `analysis-consumer`-style consumer in the development environment.
+- **Partial: fast in-process; not yet timed inside Forge.** In Node on a laptop (2026-12-08), bug 1
+  shrinks from 31–45 differences to its 3 planted conditions in about 62 probes and 4–15 ms per
+  shrink (`packages/demo-saas/src/bug1.test.ts`, 20 distractor setups, asserts under 2 s). That leaves
+  most of the 10 s budget for capture, redaction, proof and storage.
+- Still open: one real run inside a queue consumer in the development environment, once the Brain
+  consumer exists (10–12 Dec).
 - Budget already available: Brain's `analysis-worker-fn` is declared with `timeoutSeconds: 300`
   (`apps/brain/manifest.yml`). A new capsule consumer can use the same value.
 

@@ -12,8 +12,8 @@
   },
   "scripts": {
     "build": "tsc -b packages/contracts",
-    "typecheck": "npm run build && tsc -p packages/contracts/tsconfig.test.json && tsc -p apps/gate && tsc -p apps/brain && tsc -p apps/gate/src/settings-ui && tsc -p apps/brain/src/ui && tsc -p tests && svelte-check --tsconfig ./apps/gate/src/frontend/tsconfig.json --fail-on-warnings --output machine",
-    "test": "node --test \"packages/contracts/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"tests/*.test.ts\"",
+    "typecheck": "npm run build && tsc -p packages/contracts/tsconfig.test.json && tsc -p packages/capsule && tsc -p packages/demo-saas && tsc -p apps/gate && tsc -p apps/brain && tsc -p apps/gate/src/settings-ui && tsc -p apps/brain/src/ui && tsc -p tests && svelte-check --tsconfig ./apps/gate/src/frontend/tsconfig.json --fail-on-warnings --output machine",
+    "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/*/src/**/*.test.ts\" \"tests/*.test.ts\"",
     "test:verification": "vitest run --config tests/verification/vitest.config.ts",
     "test:adversarial": "vitest run --config tests/adversarial/vitest.config.ts",
     "check:no-any": "! rg -n --glob '*.ts' --glob '*.tsx' --glob '*.svelte' --glob '!**/dist/**' --glob '!**/node_modules/**' '(:|<|,|\\bas)\\s*any\\b|\\bany\\[\\]' packages apps tests",
