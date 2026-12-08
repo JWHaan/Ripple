@@ -31,6 +31,13 @@ modules:
       urlFormat: v2
       response:
         type: dynamic
+    # Reprobase capsule API for `npx reprobase run`. Public URL; every request must carry a CLI
+    # token issued on the admin page (rpb_…), checked before anything else (src/capsule-api.ts).
+    - key: reprobase-api
+      function: reprobase-api-fn
+      urlFormat: v2
+      response:
+        type: dynamic
 
   # The same three tools for Rovo (packages/contracts/src/mcp.ts is the source of the input names).
   # Agents decide what, code decides whether: no action signs, approves or overrides. The caller
@@ -268,6 +275,8 @@ modules:
       handler: index.onIssueUpdated
     - key: mcp-api-fn
       handler: index.mcpApi
+    - key: reprobase-api-fn
+      handler: index.reprobaseApi
     # Function keys are limited to 23 characters, so these are shorter than their actions' keys.
     - key: blocking-policies-fn
       handler: index.getBlockingPoliciesAction

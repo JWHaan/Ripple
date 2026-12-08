@@ -84,7 +84,7 @@ function header(headers: Headers, name: string): string | null {
 }
 
 /** The credential of `Authorization: Bearer …`; null when none of that kind was presented. */
-function bearerOf(headers: Headers): string | null {
+export function bearerOf(headers: Headers): string | null {
   const credential = /^bearer +(\S.*)$/i.exec(header(headers, 'authorization') ?? '')?.[1];
   return credential ?? null;
 }

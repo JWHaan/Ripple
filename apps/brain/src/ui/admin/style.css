@@ -42,3 +42,48 @@
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+
+/* Reprobase section: the mode choice, the rerun checkbox, the example command. */
+.choices {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  font-weight: 600;
+  padding: 0 0 6px;
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: center;
+}
+
+.choice input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.choice .hint {
+  grid-column: 2;
+  margin: 0;
+}
+
+.command {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

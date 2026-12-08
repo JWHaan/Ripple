@@ -2,6 +2,7 @@ import { invoke } from '@forge/bridge';
 import type { AdminResolverApi, AdminSettings, AdminView } from '../../ui-contract.ts';
 import { button, copyRow, fact, field, formatDate, h, type Notice } from '../dom.ts';
 import { agentAccessCard, loadAgentAccess, type AgentHost } from './agents.ts';
+import { loadReprobase, reprobaseCard } from './reprobase.ts';
 
 type Pairing = Extract<AdminView, { readonly status: 'READY' }>['pairing'];
 
@@ -82,12 +83,12 @@ const agentHost: AgentHost = {
 function render(): void {
   const children: Node[] = [
     h('h1', { text: 'Ripple admin' }),
-    h('p', { className: 'lede', text: 'Pair this Jira site with a Ripple Gate workspace, set how risk overrides are approved, and decide which AI agents may ask Ripple for help.' }),
+    h('p', { className: 'lede', text: 'Pair this Jira site with a Ripple Gate workspace, set how risk overrides are approved, and decide which AI agents may ask Ripple for help, and set up Reprobase.' }),
   ];
   if (view === null) {
     children.push(h('p', { className: 'lede', text: 'Loading Ripple admin…', attrs: { role: 'status' } }));
   } else if (view.status === 'READY') {
-    children.push(pairingCard(view.pairing), settingsCard(), agentAccessCard(agentHost, view.pairing.status === 'ACTIVE'));
+    children.push(pairingCard(view.pairing), settingsCard(), agentAccessCard(agentHost, view.pairing.status === 'ACTIVE'), reprobaseCard(agentHost));
   } else if (view.status === 'FORBIDDEN') {
     children.push(h('section', { className: 'card' }, [h('h2', { text: 'Not available' }), h('p', { text: view.message })]));
   } else {
@@ -255,7 +256,7 @@ async function load(): Promise<void> {
   render();
   try {
     // Both before the first full render: a later one would take the focus from a field in use.
-    const [next] = await Promise.all([call('getAdmin', {}), loadAgentAccess()]);
+    const [next] = await Promise.all([call('getAdmin', {}), loadAgentAccess(), loadReprobase()]);
     view = next;
     if (next.status === 'READY') draft = draftOf(next.settings);
   } catch {

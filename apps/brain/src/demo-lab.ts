@@ -33,7 +33,7 @@ import {
 import { adfDocument, adfParagraph, adfText } from './adf.ts';
 import { CAPSULE_JOB_STALE_MS, type CapsuleCase, type CapsuleDeps, type CapsuleSource } from './capsules.ts';
 import type { AdfDocument } from './types.ts';
-import type { BuilderRun, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject } from './ui-contract.ts';
+import type { BuilderRun, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, ReprobaseMode } from './ui-contract.ts';
 
 interface DemoCase {
   readonly id: string;
@@ -106,6 +106,8 @@ export interface DemoLabDeps {
   readonly capsules: CapsuleDeps;
   readonly lab: DemoLabStore;
   readonly jira: DemoJira;
+  /** In Live mode the capsule panel reads the site's export, so new demo issues would not reproduce. */
+  readonly mode: ReprobaseMode;
   /** In [0, 1). Only picks Surprise me seeds. */
   random(): number;
 }
@@ -175,6 +177,7 @@ export async function labView(deps: DemoLabDeps): Promise<DemoLabView> {
   const [projects, issues] = await Promise.all([deps.jira.projects(), deps.lab.listIssues()]);
   return {
     status: 'READY',
+    mode: deps.mode,
     projects: projects.ok ? projects.value : [],
     projectsError: projects.ok ? null : 'Jira did not list the projects you can create issues in.',
     issues: [...issues].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(issueView),
@@ -213,7 +216,10 @@ async function openIssue(deps: DemoLabDeps, projectKey: string, input: { readonl
 }
 
 /** One issue per seeded escalation, each linked to its customer. Once per project. */
+const LIVE_REFUSAL = 'Reprobase is in Live mode, so demo issues would not reproduce. Switch to Demo Lab mode on the admin page first.';
+
 export async function seedDemo(deps: DemoLabDeps, projectKey: string, viewer: AccountId): Promise<DemoLabResult> {
+  if (deps.mode === 'LIVE') return answer(deps, false, LIVE_REFUSAL);
   if (!PROJECT_KEY.test(projectKey)) return answer(deps, false, 'Pick a project.');
   if (!(await deps.lab.claimSeed(projectKey, viewer))) return answer(deps, false, `${projectKey} already has the demo issues.`);
   const customers = seededCustomers();
@@ -285,6 +291,7 @@ export function runScenario(state: BuilderState, build: string): BuilderRun | nu
 
 /** Files the built customer as a Jira issue, linked and ready to Reproduce. Only when it fails. */
 export async function fileBug(deps: DemoLabDeps, state: BuilderState, projectKey: string, viewer: AccountId): Promise<DemoLabResult> {
+  if (deps.mode === 'LIVE') return answer(deps, false, LIVE_REFUSAL);
   if (!PROJECT_KEY.test(projectKey)) return answer(deps, false, 'Pick a project.');
   const setup = setupOf(state);
   const build = '1.4';

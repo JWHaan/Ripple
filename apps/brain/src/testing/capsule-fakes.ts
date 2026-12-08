@@ -36,7 +36,15 @@ export function memoryStore(): CapsuleStore & { readonly writes: string[] } {
     getJob: async (issueKey) => map.get<CapsuleJob>(`job:${issueKey}`),
     putJob: async (job) => map.put(`job:${job.issueKey}`, job),
     getCapsule: async (issueKey) => map.get<Capsule>(`capsule:${issueKey}`),
-    putCapsule: async (issueKey, capsule) => map.put(`capsule:${issueKey}`, capsule),
+    putCapsule: async (issueKey, capsule) => {
+      map.put(`capsule:${issueKey}`, capsule);
+      map.put(`capsule-id:${capsule.id}`, issueKey);
+    },
+    findCapsule: async (capsuleId) => {
+      const issueKey = map.get<string>(`capsule-id:${capsuleId}`);
+      const capsule = issueKey === null ? null : map.get<Capsule>(`capsule:${issueKey}`);
+      return capsule?.id === capsuleId ? capsule : null;
+    },
     clearRun: async (issueKey) => {
       map.data.delete(`job:${issueKey}`);
       map.data.delete(`capsule:${issueKey}`);

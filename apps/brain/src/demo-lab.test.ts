@@ -51,6 +51,7 @@ function harness(randomValue = 0.4242): Lab {
       },
       lab,
       jira,
+      mode: 'DEMO_LAB',
       random: () => randomValue,
     },
   };
@@ -214,4 +215,18 @@ test('filed and seeded issues carry no customer personal data or secrets', async
   assert.deepEqual(leaks, []);
   // The company name is how support knows the customer; it is shown on purpose.
   assert.ok(written.includes(escalationProfiles('bug1', 1).company.toLowerCase()));
+});
+
+test('in Live mode the lab says so and neither seeds nor files demo issues', async () => {
+  const h = harness();
+  const live: DemoLabDeps = { ...h.deps, mode: 'LIVE' };
+  assert.equal(ready(await labView(live)).mode, 'LIVE');
+  const seeded = await seedDemo(live, 'SUP', JUDGE);
+  assert.equal(seeded.ok, false);
+  assert.match(seeded.message, /Live mode/);
+  const filed = await fileBug(live, surprise(live, 'bug1').state, 'SUP', JUDGE);
+  assert.equal(filed.ok, false);
+  assert.match(filed.message, /Live mode/);
+  assert.equal(h.jira.created.length, 0);
+  assert.equal(h.lab.writes.length, 0);
 });

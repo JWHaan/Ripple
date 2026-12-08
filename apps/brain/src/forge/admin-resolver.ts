@@ -11,8 +11,10 @@ import { adminView, createCode, saveSettingsFromAdmin, unpairFromAdmin } from '.
 import { agentAccess, issueAgentToken, revokeAgentToken, type AgentAccessDeps } from '../agent-access.ts';
 import { MCP_PATH } from '../mcp/protocol.ts';
 import type { BrainDeps } from '../ports.ts';
-import type { AdminResolverApi, AdminView, AgentAccessResolverApi, AgentAccessView } from '../ui-contract.ts';
+import { issueCliToken, reprobaseAdmin, revokeCliToken, saveMode, type ReprobaseAdminDeps } from '../reprobase-admin.ts';
+import type { AdminResolverApi, AdminView, AgentAccessResolverApi, AgentAccessView, ReprobaseAdminResolverApi, ReprobaseAdminView } from '../ui-contract.ts';
 import { loadBrainDeps } from './deps.ts';
+import { capsuleTokenStore, reprobaseConfigStore } from './reprobase-store.ts';
 import { tokenStore } from './token-store.ts';
 
 type ResolverClass = typeof ResolverExport;
@@ -27,6 +29,8 @@ const Resolver: ResolverClass = (ResolverExport as unknown as { readonly default
 const BRAIN_WEBTRIGGER_KEY = 'brain-api';
 /** The module key of the agent endpoint (manifest: webtrigger key `mcp-api`). */
 const MCP_WEBTRIGGER_KEY = 'mcp-api';
+/** The module key of the Reprobase capsule API (manifest: webtrigger key `reprobase-api`). */
+const REPROBASE_WEBTRIGGER_KEY = 'reprobase-api';
 
 const permissions = z.object({ permissions: z.object({ ADMINISTER: z.object({ havePermission: z.boolean() }) }) });
 
@@ -46,6 +50,15 @@ const agentDeps = (brain: BrainDeps): AgentAccessDeps => ({
   tokens: tokenStore,
   brain,
   endpoint: async () => `${(await webTrigger.getUrl(MCP_WEBTRIGGER_KEY)).replace(/\/+$/, '')}${MCP_PATH}`,
+});
+
+const reprobaseUnavailable = (message: string): ReprobaseAdminView => ({ status: 'UNAVAILABLE', message });
+
+const reprobaseDeps = (brain: BrainDeps): ReprobaseAdminDeps => ({
+  config: reprobaseConfigStore,
+  tokens: capsuleTokenStore,
+  brain,
+  endpoint: async () => `${(await webTrigger.getUrl(REPROBASE_WEBTRIGGER_KEY)).replace(/\/+$/, '')}/v1`,
 });
 
 const invocation = z.object({ accountId: z.string() });
@@ -129,4 +142,46 @@ const resolver = new Resolver()
     }
   });
 
-export const adminResolver = resolver.getDefinitions();
+const reprobaseResolver = resolver
+  .define<unknown, ReprobaseAdminResolverApi['getReprobase']['result']>('getReprobase', async () => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return reprobaseUnavailable('Ripple could not read its configuration.');
+    try {
+      return await reprobaseAdmin(reprobaseDeps(deps.value), isAdministrator);
+    } catch (cause) {
+      console.error('admin getReprobase failed', errorMessage(cause));
+      return reprobaseUnavailable('Reprobase hit an internal error.');
+    }
+  })
+  .define<unknown, ReprobaseAdminResolverApi['saveMode']['result']>('saveMode', async ({ context, payload }) => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return { ok: false, message: 'Ripple could not read its configuration.', view: reprobaseUnavailable('Ripple could not read its configuration.') };
+    try {
+      return await saveMode(reprobaseDeps(deps.value), isAdministrator, viewerOf(context), payload);
+    } catch (cause) {
+      console.error('admin saveMode failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error saving the mode.', view: reprobaseUnavailable('Reprobase hit an internal error.') };
+    }
+  })
+  .define<unknown, ReprobaseAdminResolverApi['issueCliToken']['result']>('issueCliToken', async ({ context, payload }) => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return { ok: false, message: 'Ripple could not read its configuration.', token: null, view: reprobaseUnavailable('Ripple could not read its configuration.') };
+    try {
+      return await issueCliToken(reprobaseDeps(deps.value), isAdministrator, viewerOf(context), payload);
+    } catch (cause) {
+      console.error('admin issueCliToken failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error creating the token.', token: null, view: reprobaseUnavailable('Reprobase hit an internal error.') };
+    }
+  })
+  .define<unknown, ReprobaseAdminResolverApi['revokeCliToken']['result']>('revokeCliToken', async ({ context, payload }) => {
+    const deps = await loadBrainDeps(null, null);
+    if (!deps.ok) return { ok: false, message: 'Ripple could not read its configuration.', view: reprobaseUnavailable('Ripple could not read its configuration.') };
+    try {
+      return await revokeCliToken(reprobaseDeps(deps.value), isAdministrator, viewerOf(context), payload);
+    } catch (cause) {
+      console.error('admin revokeCliToken failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error revoking the token.', view: reprobaseUnavailable('Reprobase hit an internal error.') };
+    }
+  });
+
+export const adminResolver = reprobaseResolver.getDefinitions();

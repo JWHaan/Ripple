@@ -289,7 +289,10 @@ export type BrainAuditKind =
   | 'AGENT_PETITIONED'
   | 'AGENT_PETITION_VOIDED'
   | 'AGENT_TOKEN_ISSUED'
-  | 'AGENT_TOKEN_REVOKED';
+  | 'AGENT_TOKEN_REVOKED'
+  | 'REPROBASE_MODE_CHANGED'
+  | 'CAPSULE_TOKEN_ISSUED'
+  | 'CAPSULE_TOKEN_REVOKED';
 
 /** `seal` is HMAC over the event without `seal`, under the key named by `keyId`. */
 export interface BrainAuditEvent {

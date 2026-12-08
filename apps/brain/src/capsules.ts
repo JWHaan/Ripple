@@ -18,7 +18,8 @@ import {
   type Scenario,
   type StateAdapter,
 } from '@ripple/capsule';
-import { err, ok, type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
+import { err, errorMessage, ok, type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
+import { SourceUnavailable } from './live-source.ts';
 import type {
   CapsuleLinkView,
   CapsulePanelView,
@@ -36,6 +37,8 @@ export const CAPSULE_STORAGE = {
   link: (issueKey: string) => `capsule:link:${issueKey}`,
   job: (issueKey: string) => `capsule:job:${issueKey}`,
   capsule: (issueKey: string) => `capsule:issue:${issueKey}`,
+  /** capsule id -> issue key, for the CLI. */
+  byId: (capsuleId: string) => `capsule:id:${capsuleId}`,
   /** A Forge secret: the HMAC key every redaction on this site uses. Generated once. */
   redactionKey: 'reprobase:redaction-key',
 } as const;
@@ -67,7 +70,9 @@ export interface CapsuleStore {
   getJob(issueKey: JiraIssueKey): Promise<CapsuleJob | null>;
   putJob(job: CapsuleJob): Promise<void>;
   getCapsule(issueKey: JiraIssueKey): Promise<Capsule | null>;
+  /** Also indexes the capsule by id. */
   putCapsule(issueKey: JiraIssueKey, capsule: Capsule): Promise<void>;
+  findCapsule(capsuleId: string): Promise<Capsule | null>;
   /** Demo Lab reset: the issue goes back to ready. The link stays. */
   clearRun(issueKey: JiraIssueKey): Promise<void>;
 }
@@ -104,8 +109,15 @@ export interface CapsuleDeps {
 
 const NO_ISSUE = 'Open this panel from a Jira issue.';
 
+/** The customer list only names the linked customer: a source that is down must not hide the issue's capsule or job. */
 async function linkView(deps: CapsuleDeps, link: CapsuleLink): Promise<CapsuleLinkView> {
-  const option = (await deps.source.tenants()).find((tenant) => tenant.id === link.tenantId);
+  let tenants: readonly CapsuleTenantOption[] = [];
+  try {
+    tenants = await deps.source.tenants();
+  } catch (cause) {
+    if (!(cause instanceof SourceUnavailable)) throw cause;
+  }
+  const option = tenants.find((tenant) => tenant.id === link.tenantId);
   return { tenantId: link.tenantId, tenantLabel: option?.label ?? link.tenantId, summary: option?.summary ?? '' };
 }
 
@@ -265,7 +277,13 @@ export async function runCapsuleJob(deps: CapsuleDeps, issueKey: JiraIssueKey, j
     return { kind: 'FAILED', failure, probes };
   };
 
-  const source = await deps.source.load(job.tenantId);
+  let source: CapsuleCase | null;
+  try {
+    source = await deps.source.load(job.tenantId);
+  } catch (cause) {
+    console.error(`capsule source failed for ${issueKey}: ${errorMessage(cause)}`);
+    return finish(cause instanceof SourceUnavailable ? 'source_unavailable' : 'internal_error', 0);
+  }
   if (source === null) return finish('internal_error', 0);
 
   // Phase writes are awaited in order and only on a change of phase, so they cannot race the final write.
@@ -277,18 +295,26 @@ export async function runCapsuleJob(deps: CapsuleDeps, issueKey: JiraIssueKey, j
     writes = writes.then(() => deps.store.putJob(snapshot));
   };
 
-  const result = await reproduce({
-    issueKey,
-    failing: source.failing,
-    baseline: source.baseline,
-    population: source.population(),
-    scenario: source.scenario,
-    build: source.build,
-    adapter: deps.source.adapter,
-    redaction: { key: await deps.redactionKey(), recordFields: deps.source.recordFields },
-    now: () => deps.now(),
-    onPhase,
-  });
+  let result: Awaited<ReturnType<typeof reproduce>>;
+  try {
+    result = await reproduce({
+      issueKey,
+      failing: source.failing,
+      baseline: source.baseline,
+      population: source.population(),
+      scenario: source.scenario,
+      build: source.build,
+      adapter: deps.source.adapter,
+      redaction: { key: await deps.redactionKey(), recordFields: deps.source.recordFields },
+      now: () => deps.now(),
+      onPhase,
+    });
+  } catch (cause) {
+    // The message only: it may come from the source, but never holds state.
+    console.error(`capsule run failed for ${issueKey}: ${errorMessage(cause)}`);
+    await writes.catch(() => undefined);
+    return finish(cause instanceof SourceUnavailable ? 'source_unavailable' : 'internal_error', job.probes);
+  }
   await writes;
 
   if (result.status !== 'capsule') return finish(result.status, result.probes);

@@ -7,6 +7,7 @@ import { decodeValue, errorMessage, parseAccountId, parseJiraIssueKey, type Acco
 import { z } from 'zod';
 import { linkTenant, panelView, rerunCapsule, startReproduce, unlinkTenant } from '../capsules.ts';
 import type { CapsulePanelView, CapsuleResolverApi, CapsuleResult } from '../ui-contract.ts';
+import { SourceUnavailable } from '../live-source.ts';
 import { loadCapsuleDeps } from './capsule-store.ts';
 
 type ResolverClass = typeof ResolverExport;
@@ -44,7 +45,7 @@ async function act(context: unknown, name: string, run: (viewer: AccountId, issu
     return result;
   } catch (cause) {
     console.error(`capsule ${name} failed`, errorMessage(cause));
-    return failed('Reprobase hit an internal error.');
+    return failed(cause instanceof SourceUnavailable ? cause.message : 'Reprobase hit an internal error.');
   }
 }
 
@@ -53,28 +54,28 @@ const resolver = new Resolver()
     const { viewer, issueKey } = viewerAndIssue(context);
     if (viewer === null) return unavailable(NOT_SIGNED_IN);
     try {
-      return await panelView(loadCapsuleDeps(), issueKey);
+      return await panelView(await loadCapsuleDeps(), issueKey);
     } catch (cause) {
       console.error('capsule getCapsule failed', errorMessage(cause));
-      return unavailable('Reprobase hit an internal error loading this issue.');
+      return unavailable(cause instanceof SourceUnavailable ? cause.message : 'Reprobase hit an internal error loading this issue.');
     }
   })
   .define<unknown, CapsuleResolverApi['linkTenant']['result']>('linkTenant', async ({ context, payload }) =>
     act(context, 'link', async (viewer, issueKey) => {
       const decoded = decodeValue(tenantPayload, payload);
-      return decoded.ok ? linkTenant(loadCapsuleDeps(), issueKey, decoded.value.tenantId, viewer) : failed('That customer is not available.');
+      return decoded.ok ? linkTenant(await loadCapsuleDeps(), issueKey, decoded.value.tenantId, viewer) : failed('That customer is not available.');
     }),
   )
   .define<unknown, CapsuleResolverApi['unlinkTenant']['result']>('unlinkTenant', async ({ context }) =>
-    act(context, 'unlink', async (_viewer, issueKey) => unlinkTenant(loadCapsuleDeps(), issueKey)),
+    act(context, 'unlink', async (_viewer, issueKey) => unlinkTenant(await loadCapsuleDeps(), issueKey)),
   )
   .define<unknown, CapsuleResolverApi['reproduce']['result']>('reproduce', async ({ context }) =>
-    act(context, 'reproduce', async (viewer, issueKey) => startReproduce(loadCapsuleDeps(), issueKey, viewer)),
+    act(context, 'reproduce', async (viewer, issueKey) => startReproduce(await loadCapsuleDeps(), issueKey, viewer)),
   )
   .define<unknown, CapsuleResolverApi['rerun']['result']>('rerun', async ({ context, payload }) =>
     act(context, 'rerun', async (_viewer, issueKey) => {
       const decoded = decodeValue(buildPayload, payload);
-      return decoded.ok ? rerunCapsule(loadCapsuleDeps(), issueKey, decoded.value.build) : failed('Unknown build.');
+      return decoded.ok ? rerunCapsule(await loadCapsuleDeps(), issueKey, decoded.value.build) : failed('Unknown build.');
     }),
   );
 

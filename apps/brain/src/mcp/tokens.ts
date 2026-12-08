@@ -2,6 +2,9 @@
  * Credentials for agents outside Atlassian: `rpl_<id>_<secret>`. The id names a record, the
  * secret proves it, and only the secret's hash is stored. A token does nothing but say who is
  * calling and which repositories they may know about; what they may do is decided elsewhere.
+ *
+ * The machinery (issuing under a cap, constant-time checks, revoking) is generic over the record,
+ * so Reprobase's capsule CLI tokens (`rpb_`, capsule-tokens.ts) share it without sharing records.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import {
@@ -29,7 +32,6 @@ const MAX_LISTED_TOKENS = 50;
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
-const TOKEN = /^rpl_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/;
 const TOKEN_ID = /^[0-9a-f]{16}$/;
 /** Reviewers read the label as the agent's name, so nothing invisible or direction-changing. */
 const LABEL = /^(?!.*\p{M}{3})[^\u2800\u{1d159}\u{13441}\u{13442}\ufffc\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]{1,60}$/u;
@@ -39,6 +41,44 @@ const isReserved = (label: string): boolean => {
   const plain = label.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
   return RESERVED.some((name) => plain.includes(name));
 };
+
+/** A token's name as people will read it: printable, and not posing as Ripple or an approval. */
+export const tokenLabelSchema = z
+  .string()
+  .trim()
+  .regex(LABEL, 'must be 1 to 60 printable characters')
+  .refine((label) => !isReserved(label), 'may not contain the words Ripple, Atlassian, Rovo or approved');
+
+export const tokenDaysSchema = z.number('must be a whole number from 1 to 90').int('must be a whole number from 1 to 90').min(1, 'must be at least 1').max(90, 'must be at most 90');
+
+/** What every kind of token record has. */
+export interface TokenCore {
+  readonly id: string;
+  readonly secretHash: string;
+  readonly expiresAt: string;
+  readonly revokedAt: string | null;
+}
+
+/** Storage for one kind of token. AgentTokenStore is this for agent tokens. */
+export interface TokenRecordStore<T extends TokenCore> {
+  getToken(id: string): Promise<T | null>;
+  putToken(record: T): Promise<void>;
+  listTokenIds(): Promise<readonly string[]>;
+  putTokenIds(ids: readonly string[]): Promise<void>;
+  claimOnce(name: string): Promise<boolean>;
+}
+
+export interface TokenKind {
+  /** `rpl` for agents, `rpb` for capsule CLIs. */
+  readonly prefix: string;
+  /** Names the one-issuer-at-a-time claims of this kind. */
+  readonly turn: string;
+  readonly maxActive: number;
+}
+
+export const AGENT_TOKENS: TokenKind = { prefix: 'rpl', turn: 'agent-token-turn', maxActive: MAX_ACTIVE_TOKENS };
+
+const tokenPattern = (kind: TokenKind): RegExp => new RegExp(`^${kind.prefix}_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$`);
 
 /** `workspaceUuid` is the workspace of an ACTIVE pairing; null when there is none. */
 export interface TokenContext {
@@ -57,7 +97,7 @@ function hashMatches(secret: string, storedHash: string): boolean {
   return given.length === stored.length && timingSafeEqual(given, stored);
 }
 
-export function tokenStatus(record: AgentTokenRecord, now: Date): TokenStatus {
+export function tokenStatus(record: Pick<TokenCore, 'revokedAt' | 'expiresAt'>, now: Date): TokenStatus {
   if (record.revokedAt !== null) return 'REVOKED';
   // Written so that an unreadable expiry counts as expired.
   return now.getTime() < Date.parse(record.expiresAt) ? 'ACTIVE' : 'EXPIRED';
@@ -99,14 +139,20 @@ export interface AuthenticatedAgent {
 /** Stands in for the hash of a token that does not exist, so that path compares one too. */
 const NO_HASH = '0'.repeat(64);
 
-/** Every refusal is the same: the caller must not learn which tokens exist or why one failed. */
-export async function authenticateToken(store: Pick<AgentTokenStore, 'getToken'>, context: TokenContext, bearer: string): Promise<Result<AuthenticatedAgent, null>> {
-  const [, id, secret] = TOKEN.exec(bearer) ?? [];
-  if (id === undefined || secret === undefined) return err(null);
+/** The ACTIVE record a bearer token proves, or null. Every refusal is the same null. */
+export async function verifyBearer<T extends TokenCore>(store: Pick<TokenRecordStore<T>, 'getToken'>, kind: TokenKind, now: Date, bearer: string): Promise<T | null> {
+  const [, id, secret] = tokenPattern(kind).exec(bearer) ?? [];
+  if (id === undefined || secret === undefined) return null;
   const record = await store.getToken(id);
   const genuine = hashMatches(secret, record?.secretHash ?? NO_HASH);
-  if (record === null || !genuine) return err(null);
-  if (tokenStatus(record, context.now()) !== 'ACTIVE') return err(null);
+  if (record === null || !genuine) return null;
+  return tokenStatus(record, now) === 'ACTIVE' ? record : null;
+}
+
+/** Every refusal is the same: the caller must not learn which tokens exist or why one failed. */
+export async function authenticateToken(store: Pick<AgentTokenStore, 'getToken'>, context: TokenContext, bearer: string): Promise<Result<AuthenticatedAgent, null>> {
+  const record = await verifyBearer(store, AGENT_TOKENS, context.now(), bearer);
+  if (record === null) return err(null);
   // A token outlives an unpairing. It must not come to mean another workspace's repositories.
   if (context.workspaceUuid === null || record.workspaceUuid !== context.workspaceUuid) return err(null);
   return ok({ principal: principalOf(record), tokenId: record.id });
@@ -136,7 +182,7 @@ function isRepository(text: string): boolean {
 }
 
 const requestSchema = z.strictObject({
-  label: z.string().trim().regex(LABEL, 'must be 1 to 60 printable characters').refine((label) => !isReserved(label), 'may not contain the words Ripple, Atlassian, Rovo or approved'),
+  label: tokenLabelSchema,
   repositories: z
     .array(z.string())
     .min(1, 'name at least one repository')
@@ -145,10 +191,10 @@ const requestSchema = z.strictObject({
     .refine((names) => names.every(isRepository), 'each must look like workspace/repository')
     .transform((names) => names.map((name) => name.toLowerCase()))
     .refine((names) => new Set(names).size === names.length, 'each must be listed once'),
-  days: z.number('must be a whole number from 1 to 90').int('must be a whole number from 1 to 90').min(1, 'must be at least 1').max(90, 'must be at most 90'),
+  days: tokenDaysSchema,
 });
 
-async function listed(store: AgentTokenStore, ids: readonly string[]): Promise<readonly AgentTokenRecord[]> {
+async function listed<T extends TokenCore>(store: Pick<TokenRecordStore<T>, 'getToken'>, ids: readonly string[]): Promise<readonly T[]> {
   const records = await Promise.all(ids.map((id) => store.getToken(id)));
   return records.filter((record) => record !== null);
 }
@@ -158,11 +204,18 @@ export async function listTokens(store: AgentTokenStore, now: Date): Promise<rea
   return (await listed(store, await store.listTokenIds())).map((record) => tokenView(record, now));
 }
 
-export interface IssuedToken {
+/** Newest first, for any kind. */
+export async function listRecords<T extends TokenCore>(store: TokenRecordStore<T>): Promise<readonly T[]> {
+  return listed(store, await store.listTokenIds());
+}
+
+export interface IssuedRecord<T> {
   /** The only copy there will ever be. */
   readonly token: string;
-  readonly record: AgentTokenRecord;
+  readonly record: T;
 }
+
+export type IssuedToken = IssuedRecord<AgentTokenRecord>;
 
 const BUSY = 'Another token is being created right now. Try again in two minutes.';
 
@@ -174,15 +227,35 @@ export async function issueToken(store: AgentTokenStore, context: TokenContext, 
   const { label, repositories, days } = decoded.value;
 
   const now = context.now();
+  const { workspaceUuid } = context;
+  return issueRecord(store, AGENT_TOKENS, now, (id, secretHash) => ({
+    v: CONTRACT_VERSION,
+    id,
+    secretHash,
+    label,
+    issuedBy,
+    repositories,
+    workspaceUuid,
+    issuedAt: isoNow(now),
+    expiresAt: isoNow(new Date(now.getTime() + days * DAY_MS)),
+    revokedAt: null,
+  }));
+}
+
+/**
+ * Issues one token of `kind` under its cap. `build` makes the record from the new id and the
+ * secret's hash, with `revokedAt` null. The error is a message for a page.
+ */
+export async function issueRecord<T extends TokenCore>(store: TokenRecordStore<T>, kind: TokenKind, now: Date, build: (id: string, secretHash: string) => T): Promise<Result<IssuedRecord<T>, string>> {
   const ids = await store.listTokenIds();
   const active = new Set((await listed(store, ids)).filter((record) => tokenStatus(record, now) === 'ACTIVE').map((record) => record.id));
-  if (active.size >= MAX_ACTIVE_TOKENS) return err(`There are already ${MAX_ACTIVE_TOKENS} active tokens. Revoke one first.`);
+  if (active.size >= kind.maxActive) return err(`There are already ${kind.maxActive} active tokens. Revoke one first.`);
 
   // One issuer at a time may follow on from this exact list. Otherwise two of them could both
   // be under the cap, or one could overwrite the other's entry and leave a live token unlisted.
   // Two issuers at most a minute apart share one of these names, and none lives longer than that.
   for (const period of claimPeriods(now.getTime(), MINUTE_MS)) {
-    if (!(await store.claimOnce(`agent-token-turn:${sha256(ids.join())}:${period}`))) return err(BUSY);
+    if (!(await store.claimOnce(`${kind.turn}:${sha256(ids.join())}:${period}`))) return err(BUSY);
   }
   const id = randomBytes(8).toString('hex');
   await store.putTokenIds([id, ...ids.filter((known, index) => index < MAX_LISTED_TOKENS - 1 || active.has(known))]);
@@ -190,39 +263,28 @@ export async function issueToken(store: AgentTokenStore, context: TokenContext, 
   if (!(await store.listTokenIds()).includes(id)) return err(BUSY);
 
   const secret = randomBytes(32).toString('base64url');
-  const record: AgentTokenRecord = {
-    v: CONTRACT_VERSION,
-    id,
-    secretHash: sha256(secret),
-    label,
-    issuedBy,
-    repositories,
-    workspaceUuid: context.workspaceUuid,
-    issuedAt: isoNow(now),
-    expiresAt: isoNow(new Date(now.getTime() + days * DAY_MS)),
-    revokedAt: null,
-  };
+  const record = build(id, sha256(secret));
   await store.putToken(record);
   // And still listed now that it does: an issuer that stood still for minutes may have put its own list over this one.
   if (!(await store.listTokenIds()).includes(id)) {
     await store.putToken({ ...record, revokedAt: isoNow(now) });
     return err(BUSY);
   }
-  return ok({ token: `rpl_${id}_${secret}`, record });
+  return ok({ token: `${kind.prefix}_${id}_${secret}`, record });
 }
 
-export interface RevokedToken {
-  readonly record: AgentTokenRecord;
+export interface RevokedToken<T extends TokenCore = AgentTokenRecord> {
+  readonly record: T;
   /** false = it was revoked before, and nothing was written. */
   readonly changed: boolean;
 }
 
 /** Null when there is no such token. Revoking twice is the same as revoking once. */
-export async function revokeToken(store: Pick<AgentTokenStore, 'getToken' | 'putToken'>, now: Date, id: string): Promise<RevokedToken | null> {
+export async function revokeToken<T extends TokenCore = AgentTokenRecord>(store: Pick<TokenRecordStore<T>, 'getToken' | 'putToken'>, now: Date, id: string): Promise<RevokedToken<T> | null> {
   const record = TOKEN_ID.test(id) ? await store.getToken(id) : null;
   if (record === null) return null;
   if (record.revokedAt !== null) return { record, changed: false };
-  const revoked: AgentTokenRecord = { ...record, revokedAt: isoNow(now) };
+  const revoked: T = { ...record, revokedAt: isoNow(now) };
   await store.putToken(revoked);
   return { record: revoked, changed: true };
 }

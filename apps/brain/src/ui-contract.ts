@@ -108,7 +108,7 @@ export interface CapsuleTenantOption {
 }
 
 /** Why a Reproduce run ended without a capsule. Each is an honest answer, not an error. */
-export type CapsuleRunFailure = 'not_reproducible' | 'baseline_fails' | 'redaction_sensitive' | 'plan_mismatch' | 'timed_out' | 'internal_error';
+export type CapsuleRunFailure = 'not_reproducible' | 'baseline_fails' | 'redaction_sensitive' | 'plan_mismatch' | 'source_unavailable' | 'timed_out' | 'internal_error';
 
 export interface CapsuleConditionView {
   readonly id: string;
@@ -239,6 +239,7 @@ export type DemoLabView =
   | { readonly status: 'UNAVAILABLE'; readonly message: string }
   | {
       readonly status: 'READY';
+      readonly mode: ReprobaseMode;
       /** Projects the viewer can create issues in. Empty with a reason when Jira would not say. */
       readonly projects: readonly DemoProject[];
       readonly projectsError: string | null;
@@ -257,4 +258,47 @@ export interface DemoLabResolverApi {
   readonly surprise: { readonly payload: { readonly bug: DemoBug }; readonly result: BuilderView | null };
   readonly runScenario: { readonly payload: { readonly state: BuilderState; readonly build: string }; readonly result: BuilderRun | null };
   readonly fileBug: { readonly payload: { readonly state: BuilderState; readonly projectKey: string }; readonly result: DemoLabResult };
+}
+
+// --- Reprobase admin (src/ui/admin, Reprobase section) ----------------------------------------
+
+/** A Reprobase CLI token as the admin page lists it. Never the secret. */
+export interface CapsuleTokenView {
+  readonly id: string;
+  readonly label: string;
+  readonly issuedBy: string;
+  readonly scopes: readonly ('read' | 'rerun')[];
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+}
+
+export type ReprobaseMode = 'DEMO_LAB' | 'LIVE';
+
+export type ReprobaseAdminView =
+  | { readonly status: 'FORBIDDEN' | 'UNAVAILABLE'; readonly message: string }
+  | {
+      readonly status: 'READY';
+      readonly mode: ReprobaseMode;
+      /** Live mode's state export base URL; empty when not set. */
+      readonly exportUrl: string;
+      /** Whether a Live mode secret is stored. The secret itself never leaves Forge secret storage. */
+      readonly secretSet: boolean;
+      /** Where the CLI fetches capsules. */
+      readonly endpoint: string;
+      readonly tokens: readonly CapsuleTokenView[];
+    };
+
+export type ReprobaseAdminResult = { readonly ok: boolean; readonly message: string; readonly view: ReprobaseAdminView };
+
+export interface ReprobaseAdminResolverApi {
+  readonly getReprobase: { readonly payload: Record<string, never>; readonly result: ReprobaseAdminView };
+  /** `secret` null keeps the stored one. */
+  readonly saveMode: { readonly payload: { readonly mode: ReprobaseMode; readonly exportUrl: string; readonly secret: string | null }; readonly result: ReprobaseAdminResult };
+  /** `token` is returned exactly once; only its hash is stored. */
+  readonly issueCliToken: {
+    readonly payload: { readonly label: string; readonly days: number; readonly rerun: boolean };
+    readonly result: ReprobaseAdminResult & { readonly token: string | null };
+  };
+  readonly revokeCliToken: { readonly payload: { readonly id: string }; readonly result: ReprobaseAdminResult };
 }

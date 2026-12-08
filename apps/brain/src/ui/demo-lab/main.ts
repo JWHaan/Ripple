@@ -46,9 +46,21 @@ function render(): void {
   const children: Node[] = [h('h1', { text: 'Reprobase Demo Lab' }), howTo()];
   if (lab === null) children.push(h('p', { className: 'lede', text: 'Loading…', attrs: { role: 'status' } }));
   else if (lab.status === 'UNAVAILABLE') children.push(h('section', { className: 'card' }, [h('h2', { text: 'Reprobase is unavailable' }), h('p', { text: lab.message }), button('Retry', () => void load(), 'secondary', busy)]));
-  else children.push(seedCard(lab), builderCard(lab));
+  else {
+    if (lab.mode === 'LIVE') children.push(liveBanner());
+    children.push(seedCard(lab), builderCard(lab));
+  }
   if (notice !== null) children.push(h('p', { className: 'notice', text: notice.text, attrs: { role: 'status', 'data-tone': notice.tone } }));
   root.replaceChildren(h('main', { className: 'page' }, children));
+}
+
+/** In Live mode the capsule panel reads the customer's real state, so demo issues would only mislead. */
+function liveBanner(): HTMLElement {
+  return h('p', {
+    className: 'notice',
+    attrs: { role: 'status', 'data-tone': 'warn' },
+    text: 'Live mode is on: the capsule panel reads your own state export, so Seed demo and File as a bug are off. A Jira administrator can switch back to Demo Lab on the Ripple admin page. The Tenant Builder still runs against Ledgerly.',
+  });
 }
 
 function howTo(): HTMLElement {
@@ -96,7 +108,7 @@ function seedCard(current: Ready): HTMLElement {
     h('h2', { text: 'Demo issues' }),
     projectPicker(current),
     h('div', { className: 'row' }, [
-      button(busy ? 'Working…' : 'Seed demo', () => void act('Opening demo issues…', () => call('seed', { projectKey: project })), 'primary', busy || project === ''),
+      button(busy ? 'Working…' : 'Seed demo', () => void act('Opening demo issues…', () => call('seed', { projectKey: project })), 'primary', busy || project === '' || current.mode === 'LIVE'),
       button('Reset demo', () => void act('Resetting…', () => call('reset', {})), 'secondary', busy || current.issues.length === 0),
     ]),
     h('p', { className: 'hint', text: 'Reset clears every demo issue’s capsule so you can press Reproduce again. It deletes no Jira issue.' }),
@@ -137,7 +149,7 @@ function builderCard(current: Ready): HTMLElement {
   const canFile = run !== null && !run.ok && run.build === '1.4';
   nodes.push(
     h('div', { className: 'row' }, [
-      button('File as a bug', () => void act('Filing…', () => call('fileBug', { state: view.state, projectKey: project })), 'primary', busy || !canFile || project === ''),
+      button('File as a bug', () => void act('Filing…', () => call('fileBug', { state: view.state, projectKey: project })), 'primary', busy || !canFile || project === '' || current.mode === 'LIVE'),
       h('span', { className: 'hint', text: canFile ? (project === '' ? 'Choose a project above first.' : `Opens an issue in ${project}, linked and ready to Reproduce.`) : 'Run on 1.4 first: only a failing customer can be filed.' }),
     ]),
   );

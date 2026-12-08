@@ -23,6 +23,7 @@ const FAILURE: Readonly<Record<CapsuleRunFailure, string>> = {
   redaction_sensitive: 'The failure disappears once secrets and personal data are stripped. Reprobase will not keep raw customer data, so no capsule was made.',
   plan_mismatch: 'The healthy customer is on a different plan, so the two cannot be compared.',
   timed_out: 'The last run stopped before it finished. Press Reproduce to try again.',
+  source_unavailable: 'Reprobase could not read this customer from the state export (Live mode). Check the export, then press Reproduce again.',
   internal_error: 'The last run hit an internal error. Press Reproduce to try again.',
 };
 

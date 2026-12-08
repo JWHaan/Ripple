@@ -10,7 +10,10 @@ import { err, errorMessage, MIN_SECRET_LENGTH, ok, type JiraIssueKey, type Resul
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CAPSULE_QUEUE, CAPSULE_STORAGE, redactionKeyFrom, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleQueue, type CapsuleStore } from '../capsules.ts';
 import { demoLabSource } from '../demo-lab.ts';
+import { liveSource, unavailableSource } from '../live-source.ts';
+import type { ReprobaseMode } from '../ui-contract.ts';
 import { demoLabStore } from './demo-lab-store.ts';
+import { liveHttp, reprobaseConfigStore } from './reprobase-store.ts';
 
 export const capsuleStore: CapsuleStore = {
   async getLink(issueKey: JiraIssueKey): Promise<CapsuleLink | null> {
@@ -33,6 +36,14 @@ export const capsuleStore: CapsuleStore = {
   },
   async putCapsule(issueKey: JiraIssueKey, capsule: Capsule): Promise<void> {
     await kvs.set(CAPSULE_STORAGE.capsule(issueKey), capsule);
+    await kvs.set(CAPSULE_STORAGE.byId(capsule.id), issueKey);
+  },
+  async findCapsule(capsuleId: string): Promise<Capsule | null> {
+    const issueKey = await kvs.get<string>(CAPSULE_STORAGE.byId(capsuleId));
+    if (issueKey === undefined) return null;
+    const capsule = (await kvs.get<Capsule>(CAPSULE_STORAGE.capsule(issueKey))) ?? null;
+    // The issue may hold a newer capsule by now; the id asked for is the one answered, or nothing.
+    return capsule?.id === capsuleId ? capsule : null;
   },
   async clearRun(issueKey: JiraIssueKey): Promise<void> {
     await kvs.delete(CAPSULE_STORAGE.job(issueKey));
@@ -64,7 +75,20 @@ async function redactionKey(): Promise<string> {
   return stored.value;
 }
 
-/** Demo Lab mode is the only source until live mode lands. */
-export function loadCapsuleDeps(): CapsuleDeps {
-  return { store: capsuleStore, queue: capsuleQueue, source: demoLabSource(demoLabStore), redactionKey, newId: randomUUID, now: () => new Date() };
+/** Capsule deps for one source. The Demo Lab page always uses Ledgerly, whatever the mode. */
+export function capsuleDepsFor(source: CapsuleDeps['source']): CapsuleDeps {
+  return { store: capsuleStore, queue: capsuleQueue, source, redactionKey, newId: randomUUID, now: () => new Date() };
+}
+
+/** Read on every call: switching modes applies at once. */
+export async function currentMode(): Promise<ReprobaseMode> {
+  return (await reprobaseConfigStore.getConfig()).mode;
+}
+
+/** The capsule panel's and consumer's deps, in the mode the admin chose. */
+export async function loadCapsuleDeps(): Promise<CapsuleDeps> {
+  const config = await reprobaseConfigStore.getConfig();
+  if (config.mode !== 'LIVE') return capsuleDepsFor(demoLabSource(demoLabStore));
+  const live = await liveSource(liveHttp(config.exportUrl));
+  return capsuleDepsFor(live.ok ? live.value : unavailableSource(`Live mode: Reprobase could not read your state export. ${live.error}`));
 }

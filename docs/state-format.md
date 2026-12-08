@@ -86,3 +86,33 @@ interface StateAdapter {
   run(state: CustomerState, scenario: Scenario, build: string): Outcome | Promise<Outcome>;
 }
 ```
+
+## Live mode protocol
+
+In Live mode Brain reads customers from your own **state export** instead of Demo Lab, and runs
+scenarios against your own code. A Jira administrator turns it on in the Ripple admin page
+(Reprobase section) with the export's base URL and a shared secret. The secret is kept in Forge
+secret storage; the page can only see whether one is set.
+
+Every request carries `Authorization: Bearer <secret>` and `Accept: application/json`. Paths are
+relative to the base URL, which must be `https://` with no user, password, query or fragment.
+Answers larger than 8 MB are refused. Every answer is validated; one that does not match is shown
+in the capsule panel as "source unavailable", never as a reproduction result.
+
+| Request | Answer |
+| --- | --- |
+| `GET /reprobase/v1/manifest` | `{ "builds": ["1.4", "1.5"], "recordFields": { "<record type>": { "<field>": "secret" | "pii" } } }` |
+| `GET /reprobase/v1/tenants` | `{ "tenants": [{ "id", "label", "summary" }] }`, at most 200 |
+| `GET /reprobase/v1/tenants/{id}/case` | `{ "failing": CustomerState, "baseline": CustomerState, "scenario": Scenario, "build": "1.4" }`, or 404 for an unknown customer |
+| `GET /reprobase/v1/population` | `{ "states": [CustomerState, …] }`, at most 5000. Optional: without it no exposure is counted |
+| `POST /reprobase/v1/run` with `{ "state", "scenario", "build" }` | an `Outcome` |
+
+`{id}` is URL-encoded. `baseline` is a healthy customer close to the failing one (for example the
+same plan with default settings). `recordFields` names the fields Reprobase must redact, as in the
+`RedactionPolicy`; redaction happens inside Brain before anything is stored or shown, so the raw
+state never leaves the reproduce job. `run` must be deterministic and should answer within a few
+seconds: a reproduction makes dozens of runs.
+
+Live mode needs Brain's manifest to allow the export's host under `external.fetch.backend`. That is
+a permission change for every install, so it ships only with the release that turns Live mode on
+(see docs/platform-checks.md, 4.4).

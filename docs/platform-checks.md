@@ -135,3 +135,14 @@ npm run verify
   - whether a judge sees the "Allow access" prompt the first time `asUser` runs;
   - that `/rest/api/3/issue/createmeta/{key}/issuetypes` answers with `issueTypes` (the adapter also
     accepts `values`).
+- **Update, 8 Dec (admin mode switch and CLI tokens landed):** a `reprobase-api` web trigger
+  (`urlFormat: v2`, dynamic response) and its function, again with no new scope: the capsule API is
+  inbound, and CLI tokens and the mode live in `storage:app`, the Live secret in Forge secret storage.
+  Live mode itself is built and tested against a fake export, but **does not work on a deployed app
+  yet**: Brain declares no `external.fetch.backend` entry for a customer's export host, so every Live
+  call fails and the panel says "source unavailable". Declaring one is a permission change for every
+  install, so it is a team decision for v3.0.0 (a fixed host we control, or Forge's configurable
+  remotes if they are available). The Demo Lab path is unaffected. VERIFY on the dev deploy:
+  - that the `reprobase-api` web trigger URL from `webTrigger.getUrl` takes a `/v1/capsules/{id}`
+    suffix as `userPath`, as the MCP endpoint does;
+  - that `kvs.setSecret`/`getSecret` work from the admin resolver and the queue consumer alike.

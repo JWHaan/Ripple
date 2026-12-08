@@ -9,7 +9,8 @@ import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { builderView, fileBug, labView, resetDemo, runScenario, seedDemo, surprise, type DemoLabDeps } from '../demo-lab.ts';
 import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
-import { loadCapsuleDeps } from './capsule-store.ts';
+import { demoLabSource } from '../demo-lab.ts';
+import { capsuleDepsFor, currentMode } from './capsule-store.ts';
 import { demoJira } from './demo-jira.ts';
 import { demoLabStore } from './demo-lab-store.ts';
 
@@ -37,8 +38,8 @@ const NOT_SIGNED_IN = 'Reprobase could not identify you in this Jira session.';
 const unavailable = (message: string): DemoLabView => ({ status: 'UNAVAILABLE', message });
 const failed = (message: string): DemoLabResult => ({ ok: false, message, view: unavailable(message) });
 
-function deps(): DemoLabDeps {
-  return { capsules: loadCapsuleDeps(), lab: demoLabStore, jira: demoJira, random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
+async function deps(): Promise<DemoLabDeps> {
+  return { capsules: capsuleDepsFor(demoLabSource(demoLabStore)), lab: demoLabStore, jira: demoJira, mode: await currentMode(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
 }
 
 async function act(context: unknown, name: string, run: (viewer: AccountId) => Promise<DemoLabResult>): Promise<DemoLabResult> {
@@ -58,7 +59,7 @@ const resolver = new Resolver()
   .define<unknown, DemoLabResolverApi['getLab']['result']>('getLab', async ({ context }) => {
     if (viewerOf(context) === null) return unavailable(NOT_SIGNED_IN);
     try {
-      return await labView(deps());
+      return await labView(await deps());
     } catch (cause) {
       console.error('demo lab getLab failed', errorMessage(cause));
       return unavailable('Reprobase hit an internal error loading the Demo Lab.');
@@ -67,17 +68,17 @@ const resolver = new Resolver()
   .define<unknown, DemoLabResolverApi['seed']['result']>('seed', async ({ context, payload }) =>
     act(context, 'seed', async (viewer) => {
       const decoded = decodeValue(z.object({ projectKey }), payload);
-      return decoded.ok ? seedDemo(deps(), decoded.value.projectKey, viewer) : failed('Pick a project.');
+      return decoded.ok ? seedDemo(await deps(), decoded.value.projectKey, viewer) : failed('Pick a project.');
     }),
   )
-  .define<unknown, DemoLabResolverApi['reset']['result']>('reset', async ({ context }) => act(context, 'reset', async () => resetDemo(deps())))
+  .define<unknown, DemoLabResolverApi['reset']['result']>('reset', async ({ context }) => act(context, 'reset', async () => resetDemo(await deps())))
   .define<unknown, DemoLabResolverApi['builder']['result']>('builder', async ({ context, payload }) => {
     const decoded = decodeValue(z.object({ state: builderState }), payload);
     return viewerOf(context) === null || !decoded.ok ? null : builderView(decoded.value.state);
   })
   .define<unknown, DemoLabResolverApi['surprise']['result']>('surprise', async ({ context, payload }) => {
     const decoded = decodeValue(z.object({ bug }), payload);
-    return viewerOf(context) === null || !decoded.ok ? null : surprise(deps(), decoded.value.bug);
+    return viewerOf(context) === null || !decoded.ok ? null : surprise(await deps(), decoded.value.bug);
   })
   .define<unknown, DemoLabResolverApi['runScenario']['result']>('runScenario', async ({ context, payload }) => {
     const decoded = decodeValue(z.object({ state: builderState, build }), payload);
@@ -86,7 +87,7 @@ const resolver = new Resolver()
   .define<unknown, DemoLabResolverApi['fileBug']['result']>('fileBug', async ({ context, payload }) =>
     act(context, 'fileBug', async (viewer) => {
       const decoded = decodeValue(z.object({ state: builderState, projectKey }), payload);
-      return decoded.ok ? fileBug(deps(), decoded.value.state, decoded.value.projectKey, viewer) : failed('Unreadable builder state.');
+      return decoded.ok ? fileBug(await deps(), decoded.value.state, decoded.value.projectKey, viewer) : failed('Unreadable builder state.');
     }),
   );
 

@@ -14,6 +14,7 @@ import {
 import { z } from 'zod';
 import { runCapsuleJob } from './capsules.ts';
 import { loadCapsuleDeps } from './forge/capsule-store.ts';
+export { reprobaseApi } from './forge/capsule-api.ts';
 import { loadBrainDeps } from './forge/deps.ts';
 import { store } from './forge/store.ts';
 import { handleIssueUpdated } from './override.ts';
@@ -72,7 +73,7 @@ export async function runCapsule(event: unknown): Promise<void> {
     console.error('reprobase dropped a malformed capsule job');
     return;
   }
-  const outcome = await runCapsuleJob(loadCapsuleDeps(), issueKey, job.value.body.jobId);
+  const outcome = await runCapsuleJob(await loadCapsuleDeps(), issueKey, job.value.body.jobId);
   console.log(
     outcome.kind === 'CAPSULE'
       ? `capsule ${outcome.capsuleId} for ${issueKey}: ${outcome.conditions} conditions in ${outcome.probes} probes`
