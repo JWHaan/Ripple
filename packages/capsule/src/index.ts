@@ -7,3 +7,4 @@ export * from './redact.ts';
 export * from './prove.ts';
 export * from './exposure.ts';
 export * from './capsule.ts';
+export * from './store.ts';

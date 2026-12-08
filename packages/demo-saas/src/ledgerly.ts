@@ -6,16 +6,23 @@
  * off restores the records it describes (the users it is about become ordinary active users), which
  * is what lets Reprobase rule a data fact in or out like any setting.
  *
- * Bug 1 lives in `legacyChainApprovers`, bug 2 in `entityScopeV2`: see the comments there.
+ * Bug 1 lives in `legacyChainApprovers`, bug 2 in `entityScopeV2`, bug 3 in `repeatApproval`: see
+ * the comments there. Triggers (a double click, an expired session) are read from the state too, and
+ * are simulated: the scenario replays them, nothing real happens.
  */
 import type { CustomerState, JsonValue } from '@ripple/capsule';
 import {
+  APPROVAL_QUORUM,
+  APPROVE_DOUBLE_CLICK,
+  APPROVE_FROM_MOBILE,
   AUDITOR_ROLE,
   BULK_EXPORT_V2,
   ENTITY_COUNT,
   LEGACY_APPROVAL_CHAIN,
   MANUALLY_DEACTIVATED_APPROVER,
+  PARALLEL_APPROVALS,
   SCIM_DEPROVISIONED_APPROVER,
+  SESSION_EXPIRED,
   SSO_ENFORCED,
   SSO_IDP,
 } from './catalog.ts';
@@ -40,6 +47,8 @@ interface Config {
   readonly ssoEnforced: boolean;
   readonly legacyApprovalChain: boolean;
   readonly parallelApprovals: boolean;
+  /** In parallel mode: `two` approves an invoice once any two approvers have. */
+  readonly approvalQuorum: 'all' | 'two';
   readonly approvalThresholdMinor: number;
   readonly approvalReminders: boolean;
   readonly reminderCadenceDays: number;
@@ -53,8 +62,16 @@ export interface ExportResult {
   readonly invoiceIds: readonly string[];
 }
 
+/** Events the scenario replays. All simulated. */
+export interface Triggers {
+  readonly approveDoubleClick: boolean;
+  readonly sessionExpired: boolean;
+  readonly fromMobile: boolean;
+}
+
 export interface Tenant {
   readonly config: Config;
+  readonly triggers: Triggers;
   readonly users: UserRecord[];
   readonly chains: ChainRecord[];
   readonly invoices: InvoiceRecord[];
@@ -87,7 +104,8 @@ export function materialize(state: CustomerState): Tenant {
   const config: Config = {
     ssoEnforced: read.bool(SSO_ENFORCED),
     legacyApprovalChain: read.bool(LEGACY_APPROVAL_CHAIN),
-    parallelApprovals: read.bool('flag:parallel_approvals'),
+    parallelApprovals: read.bool(PARALLEL_APPROVALS),
+    approvalQuorum: read.str(APPROVAL_QUORUM, 'all') === 'two' ? 'two' : 'all',
     approvalThresholdMinor: read.num('setting:approval_threshold_minor', 100000),
     approvalReminders: read.bool('flag:approval_reminders'),
     reminderCadenceDays: read.num('setting:reminder_cadence_days', 2),
@@ -117,6 +135,7 @@ export function materialize(state: CustomerState): Tenant {
 
   return {
     config,
+    triggers: { approveDoubleClick: read.bool(APPROVE_DOUBLE_CLICK), sessionExpired: read.bool(SESSION_EXPIRED), fromMobile: read.bool(APPROVE_FROM_MOBILE) },
     users,
     chains: records.approval_chains,
     invoices: records.invoices.filter((invoice) => entityIds.has(invoice.entityId)),
@@ -173,8 +192,73 @@ function findInvoice(tenant: Tenant, invoiceId: string): InvoiceRecord {
   return invoice;
 }
 
-export function approveInvoice(tenant: Tenant, build: Build, invoiceId: string, actorId: string): InvoiceRecord {
+/** The legacy engine has no parallel mode: its chains are always sequential. */
+function parallelMode(tenant: Tenant): boolean {
+  return tenant.config.parallelApprovals && !tenant.config.legacyApprovalChain;
+}
+
+function approversOf(tenant: Tenant, chain: ChainRecord, build: Build): UserRecord[] {
+  return tenant.config.legacyApprovalChain ? legacyChainApprovers(tenant, chain, build) : policyChainApprovers(tenant, chain);
+}
+
+function chainOf(tenant: Tenant, invoice: InvoiceRecord): ChainRecord {
+  const chain = tenant.chains.find((candidate) => candidate.id === invoice.chainId);
+  if (chain === undefined) throw new LedgerlyError('NotFound', `Approval chain ${invoice.chainId} not found`);
+  return chain;
+}
+
+/** Approvals that count toward the quorum. */
+function approvalsCounted(tenant: Tenant, invoice: InvoiceRecord, approvers: readonly UserRecord[], build: Build): number {
+  // Build 1.4 counts parallel approvals as entries, not people: see repeatApproval.
+  if (build === '1.4' && parallelMode(tenant)) return invoice.approvals.length;
+  return approvers.filter((user) => invoice.approvals.includes(user.id)).length;
+}
+
+function approvalsNeeded(tenant: Tenant, approvers: readonly UserRecord[]): number {
+  return parallelMode(tenant) && tenant.config.approvalQuorum === 'two' ? Math.min(2, approvers.length) : approvers.length;
+}
+
+/** Records the actor's approval, then approves the invoice once enough approvers have. */
+function recordApproval(tenant: Tenant, invoice: InvoiceRecord, approvers: readonly UserRecord[], actor: UserRecord, build: Build): void {
+  invoice.approvals.push(actor.id);
+  if (approvalsCounted(tenant, invoice, approvers, build) >= approvalsNeeded(tenant, approvers)) {
+    invoice.status = 'approved';
+    tenant.events.push(`approved:${invoice.id}`);
+    return;
+  }
+  tenant.events.push(`approval_recorded:${invoice.id}:${actor.id}`);
+  if (tenant.config.approvalReminders) tenant.events.push(`reminder_scheduled:${invoice.id}:${tenant.config.reminderCadenceDays}d`);
+  tenant.events.push(`escalation_scheduled:${invoice.id}:${tenant.config.escalationHours}h`);
+}
+
+/**
+ * A second approve request from the same person, before the first one's page has reloaded.
+ *
+ * Bug 3: the duplicate guard was written for sequential chains, where the second request finds
+ * that the actor is no longer the next approver. In parallel mode build 1.4 records it again, and
+ * counts approvals as entries rather than people, so with a two-approver quorum one person's double
+ * click approves the invoice alone. With every approver required it only records a harmless extra
+ * entry. Build 1.5 ignores a repeat from someone who has already approved.
+ */
+function repeatApproval(tenant: Tenant, build: Build, invoice: InvoiceRecord, actorId: string): InvoiceRecord {
+  const actor = authenticate(tenant, actorId);
+  if (invoice.status === 'pending' && !invoice.approvals.includes(actor.id)) return approveInvoice(tenant, build, invoice.id, actorId);
+  if (build === '1.4' && parallelMode(tenant) && invoice.status === 'pending') {
+    recordApproval(tenant, invoice, approversOf(tenant, chainOf(tenant, invoice), build), actor, build);
+    return invoice;
+  }
+  tenant.events.push(`duplicate_ignored:${invoice.id}:${actor.id}`);
+  return invoice;
+}
+
+export interface ApproveOptions {
+  /** The same person's second request for the same approval (a double click). */
+  readonly repeat?: boolean;
+}
+
+export function approveInvoice(tenant: Tenant, build: Build, invoiceId: string, actorId: string, options: ApproveOptions = {}): InvoiceRecord {
   const invoice = findInvoice(tenant, invoiceId);
+  if (options.repeat === true) return repeatApproval(tenant, build, invoice, actorId);
   if (invoice.status !== 'pending') throw new LedgerlyError('InvalidState', `Invoice ${invoiceId} is ${invoice.status}, not pending`);
   const actor = authenticate(tenant, actorId);
 
@@ -184,27 +268,17 @@ export function approveInvoice(tenant: Tenant, build: Build, invoiceId: string, 
     return invoice;
   }
 
-  const chain = tenant.chains.find((candidate) => candidate.id === invoice.chainId);
-  if (chain === undefined) throw new LedgerlyError('NotFound', `Approval chain ${invoice.chainId} not found`);
-  const approvers = tenant.config.legacyApprovalChain ? legacyChainApprovers(tenant, chain, build) : policyChainApprovers(tenant, chain);
+  const chain = chainOf(tenant, invoice);
+  const approvers = approversOf(tenant, chain, build);
   if (approvers.length === 0) throw new LedgerlyError('NoApprovers', `Approval chain ${chain.id} has no active approvers`);
 
   const waiting = approvers.filter((user) => !invoice.approvals.includes(user.id));
-  // The legacy engine has no parallel mode: its chains are always sequential.
-  const mayApprove = tenant.config.parallelApprovals && !tenant.config.legacyApprovalChain ? waiting : waiting.slice(0, 1);
+  const mayApprove = parallelMode(tenant) ? waiting : waiting.slice(0, 1);
   if (!mayApprove.some((user) => user.id === actor.id)) {
     throw new LedgerlyError('NotNextApprover', `User ${actor.id} is not the next approver of ${invoice.id}`);
   }
 
-  invoice.approvals.push(actor.id);
-  if (waiting.length === 1) {
-    invoice.status = 'approved';
-    tenant.events.push(`approved:${invoice.id}`);
-  } else {
-    tenant.events.push(`approval_recorded:${invoice.id}:${actor.id}`);
-    if (tenant.config.approvalReminders) tenant.events.push(`reminder_scheduled:${invoice.id}:${tenant.config.reminderCadenceDays}d`);
-    tenant.events.push(`escalation_scheduled:${invoice.id}:${tenant.config.escalationHours}h`);
-  }
+  recordApproval(tenant, invoice, approvers, actor, build);
   return invoice;
 }
 

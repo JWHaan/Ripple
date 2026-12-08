@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '@ripple/contracts';
-import { applyChanges, requiresClosure, type ConditionChange } from './diff.ts';
+import { applyChanges, isTrigger, requiresClosure, type ConditionChange } from './diff.ts';
 import { exposure as countExposure, type Exposure } from './exposure.ts';
 import { outcomeOf, prove, type ProbeOutcome, type Proof } from './prove.ts';
 import { redactState, type RedactionPolicy, type RedactionReport } from './redact.ts';
@@ -112,6 +112,8 @@ export interface ReproduceInput {
   readonly baseline: CustomerState;
   /** Raw states of every tenant, for exposure. */
   readonly population?: Iterable<CustomerState>;
+  /** Counts exposure itself instead (a StoreRunner does). Given the minimal setup, triggers left out. */
+  readonly exposure?: (setup: readonly ConditionChange[]) => Exposure | Promise<Exposure>;
   readonly scenario: Scenario;
   readonly build: string;
   readonly adapter: StateAdapter;
@@ -188,11 +190,15 @@ export async function reproduce(input: ReproduceInput): Promise<ReproduceResult>
 
   phase('exposure');
   let exposure: Exposure | null = null;
-  if (input.population !== undefined) {
+  // Exposure is about stored setup: other customers cannot share a trigger, they can only do it.
+  const setup = report.minimal.filter((change) => !isTrigger(change));
+  if (input.exposure !== undefined) {
+    exposure = await input.exposure(setup);
+  } else if (input.population !== undefined) {
     const redacted = function* (population: Iterable<CustomerState>): Generator<CustomerState> {
       for (const state of population) yield redactState(state, input.redaction).state;
     };
-    exposure = countExposure(report.minimal, redacted(input.population), failing.state.tenant);
+    exposure = countExposure(setup, redacted(input.population), failing.state.tenant);
   }
 
   const body: CapsuleBody = {

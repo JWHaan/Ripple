@@ -1,11 +1,11 @@
 /**
- * The Tenant Builder: a judge starts from a healthy Ledgerly customer, changes settings, and runs a
- * bug's scenario as that customer. Settings travel as indices into each condition's values, so no
+ * The Tenant Builder: a judge starts from a healthy Ledgerly customer, changes settings, picks
+ * triggers (simulated events such as a double click), and runs a bug's scenario as that customer. Settings travel as indices into each condition's values, so no
  * value (secret, personal or otherwise) ever has to cross the wire.
  */
 import type { Failure, JsonValue, Scenario } from '@ripple/capsule';
 import { exportState, runScenario, type RawTenant } from './adapter.ts';
-import { CATALOG, CATALOG_BY_ID, DERIVED, type ConditionDef } from './catalog.ts';
+import { CATALOG, CATALOG_BY_ID, DERIVED, TRIGGER_BY_ID, TRIGGERS, type ConditionDef } from './catalog.ts';
 import type { Build } from './ledgerly.ts';
 import { BUGS, escalationProfiles, tenantFromProfile, type BugId } from './tenants.ts';
 
@@ -39,6 +39,8 @@ export interface BuilderCondition {
   readonly baseline: number;
   /** Set by shaping the customer's records rather than by a switch. */
   readonly derived: boolean;
+  /** A simulated event during the run, not stored setup. */
+  readonly trigger: boolean;
 }
 
 export const BUILDER_MAX_SEED = 1_000_000;
@@ -52,6 +54,16 @@ export function conditionName(id: string): string {
 function indexOf(def: ConditionDef, value: JsonValue | undefined): number {
   const index = def.values.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(value ?? def.values[0] ?? null));
   return Math.max(0, index);
+}
+
+const defOf = (id: string): ConditionDef | undefined => CATALOG_BY_ID.get(id) ?? TRIGGER_BY_ID.get(id);
+
+/** Triggers start off: the healthy customer just places the order. */
+const baselineIndex = (def: ConditionDef, baseline: ReadonlyMap<string, JsonValue>): number => (def.kind === 'trigger' ? 0 : indexOf(def, baseline.get(def.id)));
+
+/** The triggers switched on, in menu order. */
+function triggersOf(overrides: ReadonlyMap<string, number>): string[] {
+  return TRIGGERS.filter((def) => overrides.get(def.id) === 1).map((def) => def.id);
 }
 
 function profileWith(base: ReadonlyMap<string, JsonValue>, overrides: ReadonlyMap<string, number>): Map<string, JsonValue> {
@@ -69,9 +81,9 @@ export function normaliseOverrides(bug: BugId, seed: number, overrides: Readonly
   const { baseline } = escalationProfiles(bug, seed);
   const kept = new Map<string, number>();
   for (const [id, index] of overrides) {
-    const def = CATALOG_BY_ID.get(id);
+    const def = defOf(id);
     if (def === undefined || !Number.isInteger(index) || index < 0 || index >= def.values.length) continue;
-    if (index !== indexOf(def, baseline.get(id))) kept.set(id, index);
+    if (index !== baselineIndex(def, baseline)) kept.set(id, index);
   }
   return kept;
 }
@@ -79,8 +91,9 @@ export function normaliseOverrides(bug: BugId, seed: number, overrides: Readonly
 export function builderConditions(setup: BuilderSetup): BuilderCondition[] {
   const { baseline } = escalationProfiles(setup.bug, setup.seed);
   const profile = profileWith(baseline, setup.overrides);
-  return CATALOG.map((def) => {
-    const value = profile.get(def.id) ?? def.values[0] ?? null;
+  const picked = new Set(triggersOf(setup.overrides));
+  return [...CATALOG, ...TRIGGERS].map((def) => {
+    const value = def.kind === 'trigger' ? picked.has(def.id) : (profile.get(def.id) ?? def.values[0] ?? null);
     return {
       id: def.id,
       area: def.area,
@@ -88,8 +101,9 @@ export function builderConditions(setup: BuilderSetup): BuilderCondition[] {
       label: def.label(value),
       options: def.values.map((option) => def.label(option)),
       value: indexOf(def, value),
-      baseline: indexOf(def, baseline.get(def.id)),
+      baseline: baselineIndex(def, baseline),
       derived: DERIVED.has(def.id),
+      trigger: def.kind === 'trigger',
     };
   });
 }
@@ -103,7 +117,7 @@ export function buildCase(setup: BuilderSetup, id: string): BuiltCase {
     company,
     plan,
     title: def.title,
-    failing: tenantFromProfile(`${id}_a`, company, plan, profileWith(baseline, setup.overrides), recordSeed),
+    failing: tenantFromProfile(`${id}_a`, company, plan, profileWith(baseline, setup.overrides), recordSeed, triggersOf(setup.overrides)),
     baseline: tenantFromProfile(`${id}_b`, `${company} (healthy)`, plan, baseline, recordSeed),
     scenario: def.scenario,
     build: '1.4',
@@ -112,8 +126,8 @@ export function buildCase(setup: BuilderSetup, id: string): BuiltCase {
 
 /** Surprise me: the changes behind a fresh escalation, so the judge does not know which ones matter. */
 export function surpriseOverrides(bug: BugId, seed: number): Map<string, number> {
-  const { baseline, failing } = escalationProfiles(bug, seed);
-  const overrides = new Map<string, number>();
+  const { baseline, failing, triggers } = escalationProfiles(bug, seed);
+  const overrides = new Map<string, number>(triggers.map((id) => [id, 1]));
   for (const [id, value] of failing) {
     const def = CATALOG_BY_ID.get(id);
     if (def !== undefined && JSON.stringify(value) !== JSON.stringify(baseline.get(id))) overrides.set(id, indexOf(def, value));

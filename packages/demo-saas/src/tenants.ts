@@ -4,11 +4,15 @@
  *
  * An escalation pairs a failing tenant with a healthy baseline on the same plan. The failing
  * tenant differs from it by 25 to 45 harmless conditions, near misses in the same feature area
- * included, plus the few planted conditions that cause the bug.
+ * included, plus the few planted conditions that cause the bug. Bug 3 also needs a trigger, picked
+ * for the failing run next to harmless ones.
  */
 import type { JsonValue, Scenario } from '@ripple/capsule';
 import type { RawTenant } from './adapter.ts';
 import {
+  APPROVAL_QUORUM,
+  APPROVE_DOUBLE_CLICK,
+  APPROVE_FROM_MOBILE,
   AUDITOR_ROLE,
   BULK_EXPORT_V2,
   CATALOG,
@@ -17,8 +21,10 @@ import {
   EXPORT_REQUIRES_ADMIN,
   LEGACY_APPROVAL_CHAIN,
   MANUALLY_DEACTIVATED_APPROVER,
+  PARALLEL_APPROVALS,
   SCIM,
   SCIM_DEPROVISIONED_APPROVER,
+  SESSION_EXPIRED,
   SSO_ENFORCED,
   SSO_IDP,
   type ConditionDef,
@@ -147,11 +153,13 @@ function otherValue(random: Random, def: ConditionDef, current: JsonValue): Json
   return random.pick(choices);
 }
 
-function tenant(id: string, company: string, plan: RawTenant['plan'], profile: ReadonlyMap<string, JsonValue>, recordSeed: number): RawTenant {
-  return { id, name: company, plan, profile, records: buildRecords(recordSeed, company, shapeOf(profile)) };
+function tenant(id: string, company: string, plan: RawTenant['plan'], profile: ReadonlyMap<string, JsonValue>, recordSeed: number, triggers: readonly string[] = []): RawTenant {
+  const raw: RawTenant = { id, name: company, plan, profile, records: buildRecords(recordSeed, company, shapeOf(profile)) };
+  return triggers.length === 0 ? raw : { ...raw, triggers };
 }
 
-export type BugId = 'bug1' | 'bug2';
+export type BugId = 'bug1' | 'bug2' | 'bug3';
+export const BUG_IDS: readonly BugId[] = ['bug1', 'bug2', 'bug3'];
 
 interface BugDef {
   readonly bug: BugId;
@@ -161,6 +169,10 @@ interface BugDef {
   readonly planted: ReadonlyMap<string, { readonly failing: JsonValue; readonly healthy: JsonValue }>;
   /** Held equal on both sides of an escalation, so the bug can show at all. */
   readonly fixed: ReadonlyMap<string, JsonValue>;
+  /** Whether exposed tenants in the population get `fixed` too. Bug 3's would undo bug 1 on tenants exposed to both. */
+  readonly fixedInPopulation: boolean;
+  /** Triggers the failing run needs. They are events, not setup, so exposure never counts them. */
+  readonly triggers: readonly string[];
   readonly plans: readonly RawTenant['plan'][];
   readonly exposure: number;
 }
@@ -183,6 +195,21 @@ export const BUG2_SCENARIO: Scenario = {
 /** Tenants in the seeded population that share bug 2's conditions. */
 export const BUG2_EXPOSURE = 6;
 
+export const BUG3_SCENARIO: Scenario = {
+  id: 'approve-large-invoice-waits',
+  title: 'First approver signs off a large invoice, which then waits for the others',
+  steps: [
+    { op: 'approve_invoice', args: { invoice: 'inv_1042', actor: 'u_2' } },
+    { op: 'expect_invoice_status', args: { invoice: 'inv_1042', status: 'pending' } },
+  ],
+};
+
+/** Tenants in the seeded population that share bug 3's hidden setup (any of them who double clicks hits it). */
+export const BUG3_EXPOSURE = 12;
+
+/** Harmless triggers a bug 3 escalation may pick too, so the shrink has a trigger to rule out. */
+const HARMLESS_TRIGGERS = [SESSION_EXPIRED, APPROVE_FROM_MOBILE];
+
 const IDENTITY_FIXED = new Map<string, JsonValue>([
   [SSO_IDP, 'okta'],
   [SCIM, 'okta'],
@@ -201,6 +228,8 @@ export const BUGS: ReadonlyMap<BugId, BugDef> = new Map<BugId, BugDef>([
         [SCIM_DEPROVISIONED_APPROVER, { failing: true, healthy: false }],
       ]),
       fixed: IDENTITY_FIXED,
+      fixedInPopulation: true,
+      triggers: [],
       plans: ['enterprise'],
       exposure: BUG1_EXPOSURE,
     },
@@ -218,8 +247,28 @@ export const BUGS: ReadonlyMap<BugId, BugDef> = new Map<BugId, BugDef>([
         [ENTITY_COUNT, { failing: 2, healthy: 1 }],
       ]),
       fixed: new Map<string, JsonValue>([...IDENTITY_FIXED, [EXPORT_REQUIRES_ADMIN, false], [AUDITOR_ROLE, true]]),
+      fixedInPopulation: true,
+      triggers: [],
       plans: ['growth', 'enterprise'],
       exposure: BUG2_EXPOSURE,
+    },
+  ],
+  [
+    'bug3',
+    {
+      bug: 'bug3',
+      title: 'A double click approves a large invoice with one approver',
+      scenario: BUG3_SCENARIO,
+      planted: new Map<string, { readonly failing: JsonValue; readonly healthy: JsonValue }>([
+        [PARALLEL_APPROVALS, { failing: true, healthy: false }],
+        [APPROVAL_QUORUM, { failing: 'two', healthy: 'all' }],
+      ]),
+      // The legacy engine ignores parallel approvals, and would hide the bug.
+      fixed: new Map<string, JsonValue>([...IDENTITY_FIXED, [LEGACY_APPROVAL_CHAIN, false]]),
+      fixedInPopulation: false,
+      triggers: [APPROVE_DOUBLE_CLICK],
+      plans: ['growth', 'enterprise'],
+      exposure: BUG3_EXPOSURE,
     },
   ],
 ]);
@@ -236,8 +285,8 @@ function hasBug(profile: ReadonlyMap<string, JsonValue>, def: BugDef): boolean {
   );
 }
 
-function plant(profile: Map<string, JsonValue>, def: BugDef, side: 'failing' | 'healthy'): void {
-  for (const [id, value] of def.fixed) profile.set(id, value);
+function plant(profile: Map<string, JsonValue>, def: BugDef, side: 'failing' | 'healthy', withFixed = true): void {
+  if (withFixed) for (const [id, value] of def.fixed) profile.set(id, value);
   for (const [id, values] of def.planted) profile.set(id, values[side]);
 }
 
@@ -268,7 +317,7 @@ export function generatePopulation(seed = POPULATION_SEED, size = POPULATION_SIZ
       profile.set(SCIM, 'off');
     }
     for (const def of BUGS.values()) {
-      if (exposed.get(def.bug)?.has(index)) plant(profile, def, 'failing');
+      if (exposed.get(def.bug)?.has(index)) plant(profile, def, 'failing', def.fixedInPopulation);
     }
     // Anyone else who happens to have every condition of a bug loses one of them, so each count is exact.
     for (const def of BUGS.values()) {
@@ -289,7 +338,7 @@ export interface Escalation {
   readonly baseline: RawTenant;
   readonly scenario: Scenario;
   readonly build: Build;
-  /** The conditions that cause the bug. A correct shrink returns exactly these. */
+  /** The conditions that cause the bug, triggers included. A correct shrink returns exactly these. */
   readonly planted: readonly string[];
 }
 
@@ -301,11 +350,20 @@ export interface EscalationProfiles {
   readonly failing: ReadonlyMap<string, JsonValue>;
   /** Both sides share it, so they describe the same people. */
   readonly recordSeed: number;
+  /** Triggers picked for the failing run: the bug's own and maybe harmless ones. */
+  readonly triggers: readonly string[];
+}
+
+/** Bugs 1 and 2 keep the random streams they always had; bug 3 gets its own. */
+function streamSeed(bug: BugId, seed: number): number {
+  if (bug === 'bug1') return seed * 2;
+  if (bug === 'bug2') return seed * 2 + 1;
+  return seed * 2 + 1_000_003;
 }
 
 export function escalationProfiles(bug: BugId, seed: number): EscalationProfiles {
   const def = bugDef(bug);
-  const random = seeded(seed * 2 + (bug === 'bug1' ? 0 : 1));
+  const random = seeded(streamSeed(bug, seed));
   const company = random.pick(COMPANIES);
   const harmless = CATALOG.filter((condition) => !def.planted.has(condition.id) && !def.fixed.has(condition.id));
   const plan = random.pick(def.plans);
@@ -317,28 +375,36 @@ export function escalationProfiles(bug: BugId, seed: number): EscalationProfiles
     failingProfile.set(condition.id, otherValue(random, condition, baselineProfile.get(condition.id) ?? condition.values[0] ?? null));
   }
   plant(failingProfile, def, 'failing');
-  return { company, plan, baseline: baselineProfile, failing: failingProfile, recordSeed: seed * 31 + 7 };
+  const triggers = def.triggers.length === 0 ? [] : [...def.triggers, ...HARMLESS_TRIGGERS.filter(() => random.chance(0.5))].sort();
+  return { company, plan, baseline: baselineProfile, failing: failingProfile, recordSeed: seed * 31 + 7, triggers };
 }
 
 /** A tenant from a profile, with records shaped to match it. */
-export function tenantFromProfile(id: string, company: string, plan: RawTenant['plan'], profile: ReadonlyMap<string, JsonValue>, recordSeed: number): RawTenant {
-  return tenant(id, company, plan, profile, recordSeed);
+export function tenantFromProfile(id: string, company: string, plan: RawTenant['plan'], profile: ReadonlyMap<string, JsonValue>, recordSeed: number, triggers: readonly string[] = []): RawTenant {
+  return tenant(id, company, plan, profile, recordSeed, triggers);
 }
 
 /** One escalation of a bug, with a fresh set of 25 to 45 distractors for each seed. */
 export function escalation(bug: BugId, seed: number): Escalation {
   const def = bugDef(bug);
-  const { company, plan, baseline, failing, recordSeed } = escalationProfiles(bug, seed);
+  const { company, plan, baseline, failing, recordSeed, triggers } = escalationProfiles(bug, seed);
   return {
     bug,
     title: def.title,
-    failing: tenant(`t_esc_${bug}_${seed}_a`, company, plan, failing, recordSeed),
+    failing: tenant(`t_esc_${bug}_${seed}_a`, company, plan, failing, recordSeed, triggers),
     baseline: tenant(`t_esc_${bug}_${seed}_b`, `${company} (healthy)`, plan, baseline, recordSeed),
     scenario: def.scenario,
     build: '1.4',
-    planted: [...def.planted.keys()].sort(),
+    planted: [...def.planted.keys(), ...def.triggers].sort(),
   };
 }
 
 export const bug1Escalation = (seed: number): Escalation => escalation('bug1', seed);
 export const bug2Escalation = (seed: number): Escalation => escalation('bug2', seed);
+export const bug3Escalation = (seed: number): Escalation => escalation('bug3', seed);
+
+/** A healthy customer on a plan: every setting at its default, an enterprise one with SSO and SCIM connected. */
+export function healthyTenant(plan: RawTenant['plan']): RawTenant {
+  const profile = new Map<string, JsonValue>(plan === 'enterprise' ? IDENTITY_FIXED : []);
+  return tenant(`t_healthy_${plan}`, 'Healthy Ledgerly customer', plan, profile, 104729);
+}

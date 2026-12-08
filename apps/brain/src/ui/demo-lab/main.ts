@@ -17,7 +17,10 @@ const AREAS: Readonly<Record<string, string>> = {
   integrations: 'Integrations',
   jobs: 'Background jobs',
   workspace: 'Workspace',
+  triggers: 'Triggers (simulated)',
 };
+
+const isBug = (value: string): value is DemoBug => value === 'bug1' || value === 'bug2' || value === 'bug3';
 
 const START: BuilderState = { bug: 'bug1', seed: 101, overrides: {} };
 
@@ -120,7 +123,7 @@ function builderCard(current: Ready): HTMLElement {
   const nodes: Node[] = [h('h2', { text: 'Tenant Builder' })];
   const bugSelect = h('select', { attrs: { id: 'bug' } }, current.bugs.map((option) => h('option', { text: option.title, attrs: { value: option.id } })));
   bugSelect.value = builder?.state.bug ?? START.bug;
-  bugSelect.addEventListener('change', () => void updateBuilder({ bug: bugSelect.value === 'bug2' ? 'bug2' : 'bug1', seed: builder?.state.seed ?? START.seed, overrides: {} }));
+  bugSelect.addEventListener('change', () => void updateBuilder({ bug: isBug(bugSelect.value) ? bugSelect.value : 'bug1', seed: builder?.state.seed ?? START.seed, overrides: {} }));
   nodes.push(h('div', { className: 'field' }, [h('label', { attrs: { for: 'bug' }, text: 'Report to recreate' }), bugSelect]));
 
   if (builder === null) {
@@ -174,7 +177,7 @@ function conditionTable(conditions: readonly BuilderConditionView[]): HTMLElemen
           select.addEventListener('change', () => void setCondition(condition, Number(select.value)));
           const changed = condition.value !== condition.baseline;
           return h('div', { className: changed ? 'condition changed' : 'condition' }, [
-            h('label', { attrs: { for: id }, text: `${condition.name}${condition.derived ? ' (from records)' : ''}` }),
+            h('label', { attrs: { for: id }, text: `${condition.name}${condition.derived ? ' (from records)' : condition.trigger ? ' (simulated)' : ''}` }),
             select,
             ...(changed ? [h('span', { className: 'hint', text: `healthy: ${condition.options[condition.baseline] ?? ''}` })] : []),
           ]);

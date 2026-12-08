@@ -14,7 +14,12 @@ import { err, ok, type Result } from '@ripple/contracts';
 
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [field: string]: JsonValue };
 
-export const CONDITION_KINDS = ['flag', 'setting', 'role', 'permission', 'integration', 'job_state', 'data_shape', 'plan'] as const;
+/**
+ * `trigger` is an event in the scenario run (a double click, a dropped connection), not stored
+ * setup. A healthy store exports every trigger as false; switching one off in a probe means the
+ * event does not happen. Exposure ignores triggers: they are what a customer does, not what they have.
+ */
+export const CONDITION_KINDS = ['flag', 'setting', 'role', 'permission', 'integration', 'job_state', 'data_shape', 'plan', 'trigger'] as const;
 export type ConditionKind = (typeof CONDITION_KINDS)[number];
 
 export const SENSITIVITIES = ['public', 'internal', 'secret', 'pii'] as const;

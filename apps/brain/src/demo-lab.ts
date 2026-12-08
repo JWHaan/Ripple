@@ -14,6 +14,7 @@
 import type { CustomerState } from '@ripple/capsule';
 import { type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
 import {
+  BUG_IDS,
   BUGS,
   buildCase,
   BUILDER_MAX_SEED,
@@ -46,6 +47,8 @@ export const DEMO_CASES: readonly DemoCase[] = [
   { id: 'ledgerly-bug1-2', bug: 'bug1', seed: 2 },
   { id: 'ledgerly-bug2-1', bug: 'bug2', seed: 1 },
   { id: 'ledgerly-bug2-2', bug: 'bug2', seed: 2 },
+  { id: 'ledgerly-bug3-1', bug: 'bug3', seed: 1 },
+  { id: 'ledgerly-bug3-2', bug: 'bug3', seed: 2 },
 ];
 
 export const DEMO_LABEL = 'reprobase-demo';
@@ -113,8 +116,6 @@ export interface DemoLabDeps {
 }
 
 // --- customers -----------------------------------------------------------------------------------
-
-const BUG_IDS: readonly BugId[] = ['bug1', 'bug2'];
 
 function bugTitle(bug: BugId): string {
   return BUGS.get(bug)?.title ?? bug;
@@ -194,6 +195,7 @@ async function answer(deps: DemoLabDeps, ok: boolean, message: string): Promise<
 const REPORTS: Readonly<Record<BugId, string>> = {
   bug1: 'Our first approver cannot sign off invoice INV-1042 (12,500.00): they get an error page every time. Smaller invoices go through, and nothing changed on our side that we know of.',
   bug2: 'Our external auditor exported the invoices of one legal entity, and the file includes invoices from our other entity. This is a compliance problem for us.',
+  bug3: 'Invoice INV-1042 (12,500.00) was approved by one person, but our policy needs two approvers. The approver says they only clicked Approve.',
 };
 
 function description(customer: string, bug: BugId, extra: readonly string[]): AdfDocument {

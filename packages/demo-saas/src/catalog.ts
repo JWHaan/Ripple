@@ -4,6 +4,8 @@
  * Most are harmless for every planted bug: they are the noise Reprobase has to rule out. Some sit
  * in the same feature area as a bug on purpose (near misses), so that ruling them out means
  * something. `data:` conditions are facts derived from the tenant's records (records.ts).
+ *
+ * TRIGGERS are not setup: they are events during the scenario run, picked from a menu, all simulated.
  */
 import type { ConditionKind, JsonValue, Sensitivity } from '@ripple/capsule';
 
@@ -11,7 +13,7 @@ export interface ConditionDef {
   readonly id: string;
   readonly kind: ConditionKind;
   readonly sensitivity: Sensitivity;
-  readonly area: 'approvals' | 'identity' | 'invoicing' | 'currency' | 'exports' | 'integrations' | 'jobs' | 'workspace';
+  readonly area: 'approvals' | 'identity' | 'invoicing' | 'currency' | 'exports' | 'integrations' | 'jobs' | 'workspace' | 'triggers';
   readonly values: readonly JsonValue[];
   readonly label: (value: JsonValue) => string;
   readonly requires?: readonly string[];
@@ -44,6 +46,13 @@ export const BULK_EXPORT_V2 = 'flag:bulk_export_v2';
 export const AUDITOR_ROLE = 'role:auditor';
 export const ENTITY_COUNT = 'data:entities.count';
 export const EXPORT_REQUIRES_ADMIN = 'permission:export_requires_admin';
+
+/** Bug 3 (setup + trigger): with parallel approvals and a two-approver quorum, a double click approves alone. */
+export const PARALLEL_APPROVALS = 'flag:parallel_approvals';
+export const APPROVAL_QUORUM = 'setting:approval_quorum';
+export const APPROVE_DOUBLE_CLICK = 'trigger:approve_double_click';
+export const SESSION_EXPIRED = 'trigger:session_expired_mid_approval';
+export const APPROVE_FROM_MOBILE = 'trigger:approve_from_mobile';
 
 export const CATALOG: readonly ConditionDef[] = [
   // Approvals
@@ -120,7 +129,29 @@ export const CATALOG: readonly ConditionDef[] = [
   { id: 'setting:company_legal_name', kind: 'setting', sensitivity: 'internal', area: 'workspace', values: ['Northwind Freight Ltd', 'Harbor & Pine LLC', 'Kestrel Analytics GmbH', 'Bluefin Retail Pte Ltd', 'Tamarind Studios KK'], label: () => 'Company legal name set' },
   { id: 'setting:billing_contact_email', kind: 'setting', sensitivity: 'pii', area: 'workspace', values: ['ap@northwind-freight.com', 'finance@harborpine.co', 'billing@kestrel-analytics.de', 'accounts@bluefin.sg', 'keiri@tamarind.jp'], label: () => 'Billing contact set' },
   { id: 'setting:support_phone', kind: 'setting', sensitivity: 'pii', area: 'workspace', values: ['+1 415 555 0142', '+44 20 7946 0958', '+49 30 901820', '+65 6123 4567', '+81 3 1234 5678'], label: () => 'Support phone set' },
+
+  // Approvals, added later: last, so the seeded draws for every condition above stay as they were.
+  { id: APPROVAL_QUORUM, kind: 'setting', sensitivity: 'internal', area: 'approvals', values: ['all', 'two'], label: (value) => (value === 'two' ? 'Parallel approvals need any two approvers' : 'Parallel approvals need every approver'), requires: [PARALLEL_APPROVALS] },
 ];
+
+const trigger = (id: string, happened: string, otherwise: string): ConditionDef => ({
+  id,
+  kind: 'trigger',
+  sensitivity: 'public',
+  area: 'triggers',
+  values: [false, true],
+  label: (value) => (value === true ? happened : otherwise),
+});
+
+/** The trigger menu. Exported with every state, false unless picked. */
+export const TRIGGERS: readonly ConditionDef[] = [
+  trigger(APPROVE_DOUBLE_CLICK, 'Approve clicked twice', 'Approve clicked once'),
+  trigger(SESSION_EXPIRED, 'Session expired during approval', 'Session stayed active'),
+  trigger(APPROVE_FROM_MOBILE, 'Approved from the mobile app', 'Approved from the web app'),
+];
+
+export const TRIGGER_IDS: ReadonlySet<string> = new Set(TRIGGERS.map((def) => def.id));
+export const TRIGGER_BY_ID: ReadonlyMap<string, ConditionDef> = new Map(TRIGGERS.map((def) => [def.id, def]));
 
 export const CATALOG_BY_ID: ReadonlyMap<string, ConditionDef> = new Map(CATALOG.map((def) => [def.id, def]));
 

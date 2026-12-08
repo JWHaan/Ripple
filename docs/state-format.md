@@ -21,7 +21,7 @@ interface CustomerState {
 
 interface Condition {
   id: string;            // stable, `kind-ish:name`, e.g. "flag:legacy_approval_chain"
-  kind: 'flag' | 'setting' | 'role' | 'permission' | 'integration' | 'job_state' | 'data_shape' | 'plan';
+  kind: 'flag' | 'setting' | 'role' | 'permission' | 'integration' | 'job_state' | 'data_shape' | 'plan' | 'trigger';
   value: JsonValue;
   label: string;         // plain words for the UI chip, e.g. "Legacy approval chain on"
   sensitivity: 'public' | 'internal' | 'secret' | 'pii';
@@ -45,6 +45,10 @@ a condition the state does not have.
   records when exporting. When a probe switches it off, the adapter decides what that means for the
   records. Ledgerly turns the users it describes back into ordinary active users. Records are never
   mixed between customers: every probe runs over the failing customer's records.
+- **Triggers are conditions too.** An event during the run (a double click, a dropped connection) is a
+  `trigger` condition, `true` when it happens and `false` otherwise. Export every trigger, as `false`
+  unless picked. Switching one off in a probe means the event does not happen. Exposure never counts
+  triggers: other customers can do the same thing, but nobody *has* it.
 - **Label in plain words.** The label is what an engineer reads on the capsule.
 - **Mark sensitivity honestly.** `secret` values are removed before anything is stored. `pii` values are
   replaced with consistent fake values of the same shape. Personal data inside records is declared per
@@ -85,6 +89,55 @@ interface StateAdapter {
   builds: string[];  // e.g. ["1.4", "1.5"]
   run(state: CustomerState, scenario: Scenario, build: string): Outcome | Promise<Outcome>;
 }
+```
+
+## StoreRunner (Handoff 1: the store and the engine)
+
+A store with one scenario (placing an order) implements `StoreRunner` instead of `StateAdapter`.
+It is a thin layer on top: `adapterOf(store)` turns it into a `StateAdapter`, and
+`reproduceFromStore` runs the whole pipeline from a customer id and the picked triggers. The types
+are in [`packages/capsule/src/store.ts`](../packages/capsule/src/store.ts). Ledgerly implements it in
+[`packages/demo-saas/src/store.ts`](../packages/demo-saas/src/store.ts) as the reference.
+
+```ts
+interface StoreRunner {
+  builds: string[];                       // ["1.4", "1.5"]
+  scenario: Scenario;                     // what run() does, as data, kept in the capsule
+  triggers: { id: string; label: string }[];             // the trigger menu, all simulated
+  customers(): { id: string; label: string; plan: string }[];
+  snapshot(customer: string, triggers: string[]): CustomerState | null;  // raw: setup plus every trigger
+  baseline(plan: string): CustomerState | null;          // a healthy store, every trigger false
+  run(state: CustomerState, build: string): Outcome;     // the scenario; a failure is the bug
+  countExposed(conditions: { id: string; value: JsonValue }[], except: string): number;
+}
+// Every method may also return a Promise.
+```
+
+Musts:
+
+- **`snapshot` is deterministic.** Reprobase stores only the customer id and trigger ids, never a
+  state, and calls `snapshot` again whenever someone presses Reproduce. Unknown customer or trigger:
+  return `null`.
+- **Triggers live in the state** as `trigger` conditions, and `run` reads them from there, so a probe
+  that switches one off really skips that event.
+- **`countExposed`** counts the *other* customers (never `except`) whose stored setup has every given
+  condition with that value. It only ever gets public and internal setup: never triggers, secrets or
+  personal data.
+- **Label in plain words** and mark sensitivity: personal values (owner email, address) are `pii`,
+  keys and tokens are `secret`.
+
+Worked example (one store bug, hidden setup plus a trigger):
+
+```text
+snapshot("c_042", ["trigger:double_click_pay", "trigger:slow_network"])
+  38 conditions differ from baseline("standard"): 35 hidden settings, 2 triggers, 1 data fact
+run(state, "1.4")  ->  { ok: false, failure: { errorClass: "TypeError", ... } }
+shrink             ->  3 conditions, each needed (proof matrix):
+  setting:currency            = "JPY"   Hidden setup   "Prices in yen"
+  setting:tax_mode            = "incl"  Hidden setup   "Prices include tax"
+  trigger:double_click_pay    = true    Trigger        "Pay clicked twice" (simulated)
+countExposed([currency=JPY, tax_mode=incl], "c_042")  ->  14 other customers share the setup
+run(minimal, "1.5")  ->  { ok: true }   fixed
 ```
 
 ## Live mode protocol

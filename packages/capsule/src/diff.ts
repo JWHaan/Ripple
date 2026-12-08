@@ -72,3 +72,8 @@ export function applyChanges(failing: CustomerState, baseline: CustomerState, ch
     records: failing.records,
   };
 }
+
+/** True for a trigger event (a double click, a dropped connection) rather than stored setup. */
+export function isTrigger(change: ConditionChange): boolean {
+  return (change.to ?? change.from)?.kind === 'trigger';
+}

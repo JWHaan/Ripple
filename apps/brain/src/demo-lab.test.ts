@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKey } from '@ripple/contracts';
-import { CATALOG, escalation, escalationProfiles, exportState, type BugId } from '@ripple/demo-saas';
+import { CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, TRIGGERS, type BugId } from '@ripple/demo-saas';
 import { panelView, runCapsuleJob, startReproduce } from './capsules.ts';
 import { builderView, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, resetDemo, runScenario, seedDemo, surprise, type DemoLabDeps } from './demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore, type FakeJira } from './testing/capsule-fakes.ts';
@@ -75,7 +75,7 @@ test('the lab lists projects, bugs and builds; a Jira outage is shown, not throw
   const view = ready(await labView(h.deps));
   assert.deepEqual(view.projects, [{ key: 'SUP', name: 'Support' }]);
   assert.equal(view.projectsError, null);
-  assert.deepEqual(view.bugs.map((bug) => bug.id), ['bug1', 'bug2']);
+  assert.deepEqual(view.bugs.map((bug) => bug.id), ['bug1', 'bug2', 'bug3']);
   assert.deepEqual(view.builds, ['1.4', '1.5']);
   h.jira.projectsDown = true;
   const down = ready(await labView(h.deps));
@@ -108,7 +108,7 @@ test('a project Jira refuses outright can be seeded again; a partial seed is not
   h.jira.refuseAfter = 2;
   const partial = await seedDemo(h.deps, 'SUP', JUDGE);
   assert.equal(partial.ok, false);
-  assert.match(partial.message, /Opened 2 of 4/);
+  assert.match(partial.message, /Opened 2 of 6/);
   h.jira.refuseAfter = null;
   assert.equal((await seedDemo(h.deps, 'SUP', JUDGE)).ok, false);
   assert.equal(h.jira.created.length, 2);
@@ -143,7 +143,8 @@ test('the builder starts healthy, and refuses to file a customer that passes', a
   const h = harness();
   const view = builderView(start());
   assert.equal(view.changed, 0);
-  assert.equal(view.conditions.length, CATALOG.length);
+  assert.equal(view.conditions.length, CATALOG.length + TRIGGERS.length);
+  assert.deepEqual(view.conditions.filter((condition) => condition.trigger).map((condition) => condition.id), TRIGGERS.map((def) => def.id));
   assert.ok(view.conditions.every((condition) => condition.value === condition.baseline && condition.name.length > 0));
   assert.deepEqual(runScenario(start(), '1.4'), { build: '1.4', ok: true, failure: null });
   assert.equal(runScenario(start(), '9.9'), null);
@@ -167,7 +168,7 @@ test('toggling the three bug 1 conditions by hand makes the customer fail on 1.4
   assert.equal(runScenario(two, '1.4')?.ok, true);
 });
 
-for (const bug of ['bug1', 'bug2'] as const) {
+for (const bug of ['bug1', 'bug2', 'bug3'] as const) {
   test(`surprise me (${bug}) -> run -> file -> reproduce finds exactly the planted changes`, async () => {
     const h = harness();
     const surprised = surprise(h.deps, bug);
@@ -191,7 +192,10 @@ for (const bug of ['bug1', 'bug2'] as const) {
     const found = view.status === 'CAPSULE' ? view.capsule.conditions.map((condition) => condition.id).sort() : [];
     assert.deepEqual(found, escalation(bug, surprised.state.seed).planted);
     assert.ok(found.every((id) => id in surprised.state.overrides));
-    assert.equal(view.status === 'CAPSULE' ? view.capsule.differences : 0, surprised.changed);
+    // A secret swapped for another secret is one change the judge made but not a difference Reprobase
+    // can see: both are stripped before the diff.
+    const unseen = surprised.conditions.filter((c) => CATALOG_BY_ID.get(c.id)?.sensitivity === 'secret' && c.value !== c.baseline && c.value !== 0 && c.baseline !== 0).length;
+    assert.equal(view.status === 'CAPSULE' ? view.capsule.differences : 0, surprised.changed - unseen);
   });
 }
 

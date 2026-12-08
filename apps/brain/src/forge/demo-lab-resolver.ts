@@ -25,7 +25,7 @@ function viewerOf(context: unknown): AccountId | null {
   return decoded.ok ? parseAccountId(decoded.value.accountId) : null;
 }
 
-const bug = z.enum(['bug1', 'bug2']);
+const bug = z.enum(['bug1', 'bug2', 'bug3']);
 const builderState = z.object({
   bug,
   seed: z.number().int().min(1).max(BUILDER_MAX_SEED),

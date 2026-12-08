@@ -186,7 +186,7 @@ export interface CapsuleResolverApi {
 
 // --- Reprobase Demo Lab (src/ui/demo-lab) -----------------------------------------------------
 
-export type DemoBug = 'bug1' | 'bug2';
+export type DemoBug = 'bug1' | 'bug2' | 'bug3';
 
 /** The Tenant Builder's state. The page holds it; the resolver checks it on every call. */
 export interface BuilderState {
@@ -205,6 +205,8 @@ export interface BuilderConditionView {
   readonly value: number;
   readonly baseline: number;
   readonly derived: boolean;
+  /** A simulated event during the run (a double click), not stored setup. */
+  readonly trigger: boolean;
 }
 
 export interface BuilderView {
