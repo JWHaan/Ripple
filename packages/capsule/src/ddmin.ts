@@ -11,17 +11,19 @@
  * it is not guaranteed to be 1-minimal.
  */
 
-export interface DdminProbe {
+export interface DdminProbe<T = unknown> {
   /** Probes run so far, this one included; a cache hit does not count. */
   readonly probe: number;
   readonly size: number;
+  /** The subset that was tested. */
+  readonly subset: readonly T[];
   readonly fails: boolean;
   readonly cached: boolean;
 }
 
-export interface DdminOptions {
+export interface DdminOptions<T = unknown> {
   readonly maxProbes?: number;
-  readonly onProbe?: (probe: DdminProbe) => void;
+  readonly onProbe?: (probe: DdminProbe<T>) => void;
 }
 
 export interface DdminResult<T> {
@@ -51,7 +53,7 @@ function split(items: readonly number[], n: number): number[][] {
 export async function ddmin<T>(
   items: readonly T[],
   fails: (subset: readonly T[]) => boolean | Promise<boolean>,
-  options: DdminOptions = {},
+  options: DdminOptions<T> = {},
 ): Promise<DdminResult<T>> {
   const maxProbes = options.maxProbes ?? DEFAULT_MAX_PROBES;
   const cache = new Map<string, boolean>();
@@ -61,9 +63,10 @@ export async function ddmin<T>(
   // Indices are kept in ascending order, so their joined form is the canonical form of a subset.
   const probe = async (subset: readonly number[]): Promise<boolean | null> => {
     const key = subset.join(',');
+    const tested = (): T[] => subset.map((index) => items[index] as T);
     const cached = cache.get(key);
     if (cached !== undefined) {
-      options.onProbe?.({ probe: probes, size: subset.length, fails: cached, cached: true });
+      options.onProbe?.({ probe: probes, size: subset.length, subset: tested(), fails: cached, cached: true });
       return cached;
     }
     if (probes >= maxProbes) {
@@ -71,9 +74,10 @@ export async function ddmin<T>(
       return null;
     }
     probes += 1;
-    const result = await fails(subset.map((index) => items[index] as T));
+    const chosen = tested();
+    const result = await fails(chosen);
     cache.set(key, result);
-    options.onProbe?.({ probe: probes, size: subset.length, fails: result, cached: false });
+    options.onProbe?.({ probe: probes, size: subset.length, subset: chosen, fails: result, cached: false });
     return result;
   };
 

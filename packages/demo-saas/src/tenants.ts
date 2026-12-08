@@ -179,7 +179,7 @@ interface BugDef {
 
 export const BUG1_SCENARIO: Scenario = {
   id: 'approve-large-invoice',
-  title: 'First approver signs off a large invoice',
+  title: 'First approver approves a large invoice',
   steps: [{ op: 'approve_invoice', args: { invoice: 'inv_1042', actor: 'u_2' } }],
 };
 
@@ -197,7 +197,7 @@ export const BUG2_EXPOSURE = 6;
 
 export const BUG3_SCENARIO: Scenario = {
   id: 'approve-large-invoice-waits',
-  title: 'First approver signs off a large invoice, which then waits for the others',
+  title: 'First approver approves a large invoice, which then waits for the others',
   steps: [
     { op: 'approve_invoice', args: { invoice: 'inv_1042', actor: 'u_2' } },
     { op: 'expect_invoice_status', args: { invoice: 'inv_1042', status: 'pending' } },

@@ -247,7 +247,7 @@ async function answer(deps: DemoLabDeps, ok: boolean, message: string): Promise<
 
 /** What the customer wrote in. Plain words, no customer data. */
 export const REPORTS: Readonly<Record<BugId, string>> = {
-  bug1: 'Our first approver cannot sign off invoice INV-1042 (12,500.00): they get an error page every time. Smaller invoices go through, and nothing changed on our side that we know of.',
+  bug1: 'Our first approver cannot approve invoice INV-1042 (12,500.00): they get an error page every time. Smaller invoices go through, and nothing changed on our side that we know of.',
   bug2: 'Our external auditor exported the invoices of one legal entity, and the file includes invoices from our other entity. This is a compliance problem for us.',
   bug3: 'Invoice INV-1042 (12,500.00) was approved by one person, but our policy needs two approvers. The approver says they only clicked Approve.',
 };

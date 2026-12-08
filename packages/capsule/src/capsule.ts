@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '@ripple/contracts';
-import { applyChanges, isTrigger, requiresClosure, type ConditionChange } from './diff.ts';
+import { applyChanges, conditionDelta, isTrigger, requiresClosure, type ConditionChange } from './diff.ts';
 import { exposure as countExposure, type Exposure } from './exposure.ts';
 import { outcomeOf, prove, type ProbeOutcome, type Proof } from './prove.ts';
 import { redactState, type RedactionPolicy, type RedactionReport } from './redact.ts';
@@ -29,6 +29,10 @@ export interface PhaseEvent {
   readonly phase: Phase;
   /** Scenario runs so far. */
   readonly probes: number;
+  /** From the shrink on: how many conditions differ from the healthy baseline. */
+  readonly differences?: number;
+  /** From the shrink on: the smallest set of differences seen to fail the same way so far. */
+  readonly remaining?: number;
 }
 
 export interface CapsuleCondition {
@@ -148,7 +152,8 @@ export async function reproduce(input: ReproduceInput): Promise<ReproduceResult>
   const started = now().getTime();
   const { adapter, scenario, build } = input;
   let probes = 0;
-  const phase = (name: Phase): void => input.onPhase?.({ phase: name, probes });
+  let progress: { differences: number; remaining: number } | null = null;
+  const phase = (name: Phase): void => input.onPhase?.({ phase: name, probes, ...(progress === null ? {} : progress) });
 
   phase('capture');
   if (input.failing.plan !== input.baseline.plan) return { status: 'plan_mismatch', probes };
@@ -166,6 +171,8 @@ export async function reproduce(input: ReproduceInput): Promise<ReproduceResult>
     return { status: raw.ok ? 'not_reproducible' : 'redaction_sensitive', probes };
   }
 
+  const differences = conditionDelta(failing.state, baseline.state).length;
+  progress = { differences, remaining: differences };
   phase('shrink');
   const shrinkProbesBefore = probes;
   const report = await shrink({
@@ -177,6 +184,7 @@ export async function reproduce(input: ReproduceInput): Promise<ReproduceResult>
     ...(input.maxProbes === undefined ? {} : { maxProbes: input.maxProbes }),
     onProbe: (event) => {
       probes = shrinkProbesBefore + event.probes;
+      if (progress !== null && event.phase === 'shrink' && event.fails) progress = { differences, remaining: Math.min(progress.remaining, event.size) };
       phase('shrink');
     },
   });
@@ -184,6 +192,7 @@ export async function reproduce(input: ReproduceInput): Promise<ReproduceResult>
   if (report.status === 'plan_mismatch' || report.status === 'not_reproducible') return { status: report.status, probes };
   if (report.status === 'baseline_fails') return { status: 'baseline_fails', signature: report.signature, probes };
 
+  progress = { differences, remaining: report.minimal.length };
   phase('prove');
   const proof = await prove({ failing: failing.state, baseline: baseline.state, delta: report.delta, minimal: report.minimal, scenario, build, adapter, signature: report.signature });
   probes += proof.matrix.length + proof.flake.runs;

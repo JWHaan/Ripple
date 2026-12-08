@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { capsuleIntact } from '@ripple/capsule';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKey } from '@ripple/contracts';
@@ -255,5 +256,84 @@ test('leak test: no stored record and no panel view holds a raw secret, personal
       [value, Buffer.from(value).toString('base64'), encodeURIComponent(value)].some((encoded) => seen.includes(encoded.toLowerCase())),
     );
     assert.deepEqual(leaks, [], tenantId);
+  }
+});
+
+interface WrittenJob {
+  readonly jobId?: string;
+  readonly state?: string;
+  readonly differences?: number;
+  readonly trail?: readonly number[];
+}
+
+test('the job records the live shrink: the differences, then each smaller failing set down to the minimal one', async () => {
+  const h = harness();
+  await linkTenant(h.deps, ISSUE, 'ledgerly-bug3-1', AGENT);
+  await startReproduce(h.deps, ISSUE, AGENT);
+  await drain(h);
+  const capsule = capsuleOf(await panelView(h.deps, ISSUE));
+
+  const done = must(await h.store.getJob(ISSUE));
+  assert.equal(done.differences, capsule.differences);
+  const trail = done.trail ?? [];
+  assert.equal(trail[0], capsule.differences);
+  assert.equal(trail.at(-1), capsule.conditions.length);
+  assert.ok(trail.length >= 3, `trail ${trail.join(' -> ')}`);
+  assert.ok(trail.every((size, index) => index === 0 || size < (trail[index - 1] ?? Infinity)));
+
+  // The trail was written as it grew, so a panel polling the run sees it count down.
+  const running = h.store.writes.map((json) => JSON.parse(json) as WrittenJob).filter((job) => job.jobId !== undefined && job.state === 'RUNNING');
+  const seen = new Set(running.map((job) => (job.trail ?? []).length));
+  for (let length = 1; length <= trail.length; length += 1) assert.ok(seen.has(length), `no write with ${length} steps`);
+
+  // While a run is live the panel shows the count and the trail.
+  await h.store.putJob({ ...done, state: 'RUNNING', phase: 'shrink', updatedAt: new Date(h.clock).toISOString() });
+  const view = await panelView(h.deps, ISSUE);
+  assert.equal(view.status, 'RUNNING');
+  if (view.status !== 'RUNNING') return;
+  assert.equal(view.differences, capsule.differences);
+  assert.deepEqual(view.trail, trail);
+});
+
+test('every chip and proof row says whether it came from hidden setup or a simulated trigger', async () => {
+  const h = harness();
+  await linkTenant(h.deps, ISSUE, 'ledgerly-bug3-1', AGENT);
+  await startReproduce(h.deps, ISSUE, AGENT);
+  await drain(h);
+  const capsule = capsuleOf(await panelView(h.deps, ISSUE));
+  assert.deepEqual(capsule.conditions.map((condition) => [condition.id, condition.source]).sort(), [
+    ['flag:parallel_approvals', 'setup'],
+    ['setting:approval_quorum', 'setup'],
+    ['trigger:approve_double_click', 'trigger'],
+  ]);
+  const byLabel = new Map(capsule.conditions.map((condition) => [condition.label, condition.source]));
+  assert.equal(capsule.proof.rows.length, 3);
+  for (const row of capsule.proof.rows) assert.equal(row.source, byLabel.get(row.label));
+  // Exposure is about the hidden setup alone.
+  assert.equal(capsule.exposure?.matched, 12);
+
+  // Bug 1 has no trigger: every condition is hidden setup.
+  const other = harness();
+  await linkTenant(other.deps, ISSUE, BUG1, AGENT);
+  await startReproduce(other.deps, ISSUE, AGENT);
+  await drain(other);
+  assert.ok(capsuleOf(await panelView(other.deps, ISSUE)).conditions.every((condition) => condition.source === 'setup'));
+});
+
+/** The panel is about reproducing a bug. Sign-offs are Ripple's merge consent, and never appear here. */
+const SIGN_OFF = /\bsign(?:s|ed|ing)?[\s-]*off|\bsignoffs?\b|\bsigners?\b|approve\s*&\s*sign/i;
+
+test('the capsule panel never mentions sign-offs: not in its code, not in any capsule it shows', async () => {
+  assert.doesNotMatch(readFileSync(new URL('./ui/capsule/main.ts', import.meta.url), 'utf8'), SIGN_OFF);
+  for (const demo of DEMO_CASES) {
+    const h = harness();
+    await linkTenant(h.deps, ISSUE, demo.id, AGENT);
+    assert.doesNotMatch(JSON.stringify(await panelView(h.deps, ISSUE)), SIGN_OFF, demo.id);
+    await startReproduce(h.deps, ISSUE, AGENT);
+    await drain(h);
+    const capsule = await panelView(h.deps, ISSUE);
+    assert.equal(capsule.status, 'CAPSULE', demo.id);
+    await rerunCapsule(h.deps, ISSUE, '1.5');
+    assert.doesNotMatch(JSON.stringify(await panelView(h.deps, ISSUE)), SIGN_OFF, demo.id);
   }
 });

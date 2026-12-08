@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { reproduceFromStore, setupConditions, adapterOf, type SetupCondition, type StoreRunner } from './store.ts';
+import type { PhaseEvent } from './capsule.ts';
 import { conditionDelta } from './diff.ts';
 import type { Condition, CustomerState, Outcome } from './state.ts';
 import { cid, flag } from './testing.ts';
@@ -96,4 +97,20 @@ test('reproduceFromStore refuses an unknown customer and passes a run without th
   assert.deepEqual(await reproduceFromStore(store, { issueKey: 'SUP-2', customer: 'c_9', triggers: [], build: '1.4', redaction: policy }), { status: 'unknown_customer', probes: 0 });
   const quiet = await reproduceFromStore(store, { issueKey: 'SUP-3', customer: 'c_1', triggers: [], build: '1.4', redaction: policy });
   assert.equal(quiet.status, 'not_reproducible');
+});
+
+test('phase events carry the live shrink: differences, then a smaller failing set, ending at the minimal one', async () => {
+  const store = fakeStore();
+  const events: PhaseEvent[] = [];
+  const result = await reproduceFromStore(store, { issueKey: 'SUP-4', customer: 'c_1', triggers: ['trigger:double_click_pay', 'trigger:slow_network'], build: '1.4', redaction: policy, onPhase: (event) => events.push(event) });
+  assert.equal(result.status, 'capsule');
+  if (result.status !== 'capsule') return;
+  assert.ok(events.filter((event) => event.phase === 'capture' || event.phase === 'confirm').every((event) => event.differences === undefined));
+  const shrinking = events.filter((event) => event.phase === 'shrink');
+  assert.ok(shrinking.length > 1);
+  assert.ok(shrinking.every((event) => event.differences === result.capsule.stats.differences));
+  const remaining = shrinking.map((event) => event.remaining ?? Infinity);
+  assert.equal(remaining[0], result.capsule.stats.differences);
+  assert.ok(remaining.every((size, index) => index === 0 || size <= (remaining[index - 1] ?? Infinity)));
+  assert.equal(events.find((event) => event.phase === 'prove')?.remaining, result.capsule.conditions.length);
 });

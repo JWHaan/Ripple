@@ -84,9 +84,10 @@ export async function shrink(input: ShrinkInput): Promise<ShrinkReport> {
     return false;
   };
 
+  // A probe runs the subset with everything it requires, so that is the size reported.
   const first = await ddmin(delta, (subset) => failsTheSameWay(requiresClosure(subset, delta)), {
     maxProbes: Math.max(budget - probes, 0),
-    onProbe: (probe) => report('shrink', probe.size, probe.fails),
+    onProbe: (probe) => report('shrink', requiresClosure(probe.subset, delta).length, probe.fails),
   });
   const closed = requiresClosure(first.minimal, delta);
   const second = await ddmin(closed, (subset) => isClosed(subset, delta) && failsTheSameWay(subset), {

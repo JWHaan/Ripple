@@ -3,7 +3,7 @@
  * Everything shown comes from the resolver; no model writes any of it, and the panel needs no Rovo.
  */
 import { invoke } from '@forge/bridge';
-import type { CapsulePanelView, CapsulePhase, CapsuleProofRow, CapsuleResolverApi, CapsuleRunFailure, CapsuleSummary } from '../../ui-contract.ts';
+import type { CapsuleConditionSource, CapsulePanelView, CapsulePhase, CapsuleProofRow, CapsuleResolverApi, CapsuleRunFailure, CapsuleSummary } from '../../ui-contract.ts';
 import { button, copyRow, fact, formatDate, h, type Notice } from '../dom.ts';
 
 type Linked = Extract<CapsulePanelView, { readonly link: unknown }>;
@@ -32,6 +32,16 @@ const OUTCOME: Readonly<Record<CapsuleProofRow['outcome'], string>> = {
   fails_same: 'still fails',
   fails_other: 'fails differently',
 };
+
+/** Hidden setup is what the customer has; a trigger is what happened during the run, and is simulated. */
+const SOURCE: Readonly<Record<CapsuleConditionSource, string>> = {
+  setup: 'Hidden setup',
+  trigger: 'Trigger · simulated',
+};
+
+const sourceTag = (source: CapsuleConditionSource): HTMLElement => h('span', { className: 'source', attrs: { 'data-source': source }, text: SOURCE[source] });
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 const POLL_MS = 1000;
 const POLL_LIMIT = 330;
@@ -106,7 +116,9 @@ function linkedCard(current: Linked): HTMLElement {
   if (current.link.summary !== '') nodes.push(h('p', { className: 'hint', text: current.link.summary }));
 
   if (current.status === 'RUNNING') {
-    nodes.push(stepper(current.phase), h('p', { className: 'hint', attrs: { role: 'status' }, text: `${current.probes} scenario runs so far.` }));
+    nodes.push(stepper(current.phase));
+    if (current.differences !== null) nodes.push(...liveShrink(current.differences, current.trail));
+    nodes.push(h('p', { className: 'hint', attrs: { role: 'status' }, text: `${current.probes} scenario runs so far.` }));
   } else if (current.status === 'READY') {
     if (current.lastFailure !== null) nodes.push(h('p', { className: 'notice', attrs: { 'data-tone': 'warn' }, text: FAILURE[current.lastFailure] }));
     nodes.push(button(busy ? 'Starting…' : 'Reproduce', () => void reproduce(), 'primary', busy));
@@ -128,6 +140,34 @@ function stepper(phase: CapsulePhase): HTMLElement {
   );
 }
 
+/** The shrink as it runs: the smallest set still failing the same way, and the way it got there. */
+function liveShrink(differences: number, trail: readonly number[]): Node[] {
+  const now = trail.at(-1) ?? differences;
+  const steps = [differences, ...trail.filter((size) => size < differences)];
+  return [
+    h('p', { className: 'shrink', attrs: { 'aria-live': 'polite' } }, [
+      h('span', { className: 'count', text: String(now) }),
+      h('span', { text: ` of ${plural(differences, 'difference')} from a healthy customer still in play.` }),
+    ]),
+    ...(steps.length < 2 ? [] : [h('p', { className: 'trail mono', attrs: { 'aria-label': 'Shrink so far' }, text: steps.join(' → ') })]),
+  ];
+}
+
+/** "2 from the customer's hidden setup, 1 trigger (simulated)". */
+function sourceLine(capsule: CapsuleSummary): string {
+  const setup = capsule.conditions.filter((condition) => condition.source === 'setup').length;
+  const triggers = capsule.conditions.length - setup;
+  const parts = [...(setup === 0 ? [] : [`${setup} from the customer’s hidden setup`]), ...(triggers === 0 ? [] : [`${plural(triggers, 'trigger')} picked for the run (simulated)`])];
+  return parts.join(', ');
+}
+
+/** Exposure counts hidden setup only: other customers cannot share a trigger, only do it. */
+function exposureText(capsule: CapsuleSummary, exposure: { readonly matched: number; readonly scanned: number }): string {
+  const triggers = capsule.conditions.filter((condition) => condition.source === 'trigger').map((condition) => `“${condition.label}”`);
+  const shared = `${exposure.matched} of ${exposure.scanned} other customers share ${triggers.length === 0 ? 'these conditions' : 'this hidden setup'}`;
+  return triggers.length === 0 ? shared : `${shared}; any of them hits the bug after ${triggers.join(' and ')}`;
+}
+
 function capsuleBlock(capsule: CapsuleSummary): Node[] {
   const status = h('div', { className: 'status', attrs: { 'data-status': capsule.status } }, [
     h('strong', { text: capsule.status === 'fixed' ? 'Fixed' : capsule.status === 'regressed' ? 'Regressed' : 'Failing' }),
@@ -141,11 +181,13 @@ function capsuleBlock(capsule: CapsuleSummary): Node[] {
       h('span', { className: 'count', attrs: { id: 'shrink-count' }, text: String(replayed.has(capsule.id) || reducedMotion ? capsule.conditions.length : capsule.differences) }),
       h('span', { text: ` of ${capsule.differences} differences from a healthy customer cause the failure.` }),
     ]),
+    h('p', { className: 'hint', text: sourceLine(capsule) }),
     h(
       'ul',
       { className: 'chips', attrs: { 'aria-label': 'Minimal conditions' } },
       capsule.conditions.map((condition) =>
-        h('li', { className: 'chip' }, [
+        h('li', { className: 'chip', attrs: { 'data-source': condition.source } }, [
+          sourceTag(condition.source),
           h('span', { text: condition.label }),
           ...(condition.baselineLabel === null ? [] : [h('span', { className: 'was', text: `healthy: ${condition.baselineLabel}` })]),
           ...(condition.requires.length === 0 ? [] : [h('span', { className: 'was', text: `needs ${condition.requires.join(', ')}` })]),
@@ -170,7 +212,7 @@ function capsuleBlock(capsule: CapsuleSummary): Node[] {
     h('span', { className: 'badge', text: `Redacted: ${capsule.redaction.secretsRemoved} secrets removed, ${capsule.redaction.piiReplaced} personal values replaced` }),
   ];
   if (capsule.exposure !== null) {
-    badges.push(h('span', { className: 'badge exposure', text: `${capsule.exposure.matched} of ${capsule.exposure.scanned} other customers share these conditions` }));
+    badges.push(h('span', { className: 'badge exposure', text: exposureText(capsule, capsule.exposure) }));
   }
   nodes.push(h('div', { className: 'row' }, badges));
 
@@ -203,7 +245,7 @@ function capsuleBlock(capsule: CapsuleSummary): Node[] {
 
 function proofBlock(capsule: CapsuleSummary): HTMLElement {
   const rows = capsule.proof.rows.map((row) =>
-    h('tr', {}, [h('th', { attrs: { scope: 'row' }, text: row.removed.join(' + ') }), h('td', { className: row.outcome, text: OUTCOME[row.outcome] })]),
+    h('tr', {}, [h('th', { attrs: { scope: 'row' }, text: row.removed.join(' + ') }), h('td', {}, [sourceTag(row.source)]), h('td', { className: row.outcome, text: OUTCOME[row.outcome] })]),
   );
   return h('div', { className: 'subsection' }, [
     h('div', { className: 'row spread' }, [
@@ -212,7 +254,7 @@ function proofBlock(capsule: CapsuleSummary): HTMLElement {
     ]),
     h('table', { className: 'proof' }, [
       h('caption', { className: 'hint', text: 'Each condition removed on its own: the failure must stop.' }),
-      h('thead', {}, [h('tr', {}, [h('th', { attrs: { scope: 'col' }, text: 'Removed' }), h('th', { attrs: { scope: 'col' }, text: 'Result' })])]),
+      h('thead', {}, [h('tr', {}, [h('th', { attrs: { scope: 'col' }, text: 'Removed' }), h('th', { attrs: { scope: 'col' }, text: 'From' }), h('th', { attrs: { scope: 'col' }, text: 'Result' })])]),
       h('tbody', {}, rows),
     ]),
     h('p', { className: 'hint', text: `With every condition in place it failed ${capsule.proof.flakeFailures} of ${capsule.proof.flakeRuns} runs.` }),

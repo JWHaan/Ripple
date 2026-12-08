@@ -13,9 +13,11 @@ import {
   rerun,
   type Capsule,
   type ConditionChange,
+  type ConditionKind,
   type CustomerState,
   type Exposure,
   type Phase,
+  type PhaseEvent,
   type RedactionPolicy,
   type Scenario,
   type StateAdapter,
@@ -27,6 +29,7 @@ import type {
   CapsulePanelView,
   CapsuleResult,
   CapsuleRunFailure,
+  CapsuleConditionSource,
   CapsuleSummary,
   CapsuleTenantOption,
 } from './ui-contract.ts';
@@ -59,6 +62,10 @@ export interface CapsuleJob {
   readonly state: 'QUEUED' | 'RUNNING' | 'FAILED' | 'DONE';
   readonly phase: Phase;
   readonly probes: number;
+  /** Set once the shrink starts: how many conditions differ from the healthy baseline. */
+  readonly differences?: number;
+  /** The shrink's progress: each smaller set of differences seen to fail the same way, largest first. */
+  readonly trail?: readonly number[];
   readonly requestedBy: AccountId;
   readonly startedAt: string;
   readonly updatedAt: string;
@@ -169,8 +176,12 @@ export function fixPrompt(capsule: Capsule): string {
   return lines.join('\n');
 }
 
+/** A trigger is an event the judge picked (simulated); everything else is the customer's hidden setup. */
+const sourceOf = (kind: ConditionKind): CapsuleConditionSource => (kind === 'trigger' ? 'trigger' : 'setup');
+
 export function capsuleSummary(capsule: Capsule, builds: readonly string[]): CapsuleSummary {
   const labels = new Map<string, string>(capsule.conditions.map((condition) => [condition.id, condition.label]));
+  const kinds = new Map<string, ConditionKind>(capsule.conditions.map((condition) => [condition.id, condition.kind]));
   const label = (id: string): string => labels.get(id) ?? id;
   return {
     id: capsule.id,
@@ -185,6 +196,7 @@ export function capsuleSummary(capsule: Capsule, builds: readonly string[]): Cap
     conditions: capsule.conditions.map((condition) => ({
       id: condition.id,
       kind: condition.kind,
+      source: sourceOf(condition.kind),
       label: condition.label,
       baselineLabel: condition.baseline?.label ?? null,
       requires: condition.requires.map(label),
@@ -194,7 +206,7 @@ export function capsuleSummary(capsule: Capsule, builds: readonly string[]): Cap
     probes: capsule.stats.probes,
     proof: {
       holds: capsule.proof.holds,
-      rows: capsule.proof.matrix.map((row) => ({ label: label(row.id), removed: row.removed.map(label), outcome: row.outcome })),
+      rows: capsule.proof.matrix.map((row) => ({ label: label(row.id), source: sourceOf(kinds.get(row.id) ?? 'setting'), removed: row.removed.map(label), outcome: row.outcome })),
       flakeRuns: capsule.proof.flake.runs,
       flakeFailures: capsule.proof.flake.failures,
     },
@@ -216,7 +228,7 @@ export async function panelView(deps: CapsuleDeps, issueKey: JiraIssueKey | null
   if (link === null) return { status: 'UNLINKED', tenants: await deps.source.tenants() };
   const now = deps.now();
   const view = await linkView(deps, link);
-  if (isLive(job, now)) return { status: 'RUNNING', link: view, phase: job.phase, probes: job.probes, startedAt: job.startedAt };
+  if (isLive(job, now)) return { status: 'RUNNING', link: view, phase: job.phase, probes: job.probes, startedAt: job.startedAt, differences: job.differences ?? null, trail: job.trail ?? [] };
   if (capsule !== null) return { status: 'CAPSULE', link: view, capsule: capsuleSummary(capsule, deps.source.adapter.builds) };
   return { status: 'READY', link: view, lastFailure: lastFailure(job, now) };
 }
@@ -301,11 +313,21 @@ export async function runCapsuleJob(deps: CapsuleDeps, issueKey: JiraIssueKey, j
   }
   if (source === null) return finish('internal_error', 0);
 
-  // Phase writes are awaited in order and only on a change of phase, so they cannot race the final write.
+  // Writes are awaited in order and only when the phase changes or the shrink finds a smaller failing
+  // set (a handful of times), so they cannot race the final write.
   let writes: Promise<void> = Promise.resolve();
-  const onPhase = (event: { readonly phase: Phase; readonly probes: number }): void => {
-    if (event.phase === job.phase && event.phase !== 'capture') return;
-    job = { ...job, phase: event.phase, probes: event.probes, updatedAt: deps.now().toISOString() };
+  const onPhase = (event: PhaseEvent): void => {
+    const trail = job.trail ?? [];
+    const smaller = event.remaining !== undefined && (trail.length === 0 || event.remaining < (trail.at(-1) ?? Infinity));
+    if (event.phase === job.phase && event.phase !== 'capture' && !smaller) return;
+    job = {
+      ...job,
+      phase: event.phase,
+      probes: event.probes,
+      ...(event.differences === undefined ? {} : { differences: event.differences }),
+      ...(smaller && event.remaining !== undefined ? { trail: [...trail, event.remaining] } : {}),
+      updatedAt: deps.now().toISOString(),
+    };
     const snapshot = job;
     writes = writes.then(() => deps.store.putJob(snapshot));
   };

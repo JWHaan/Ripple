@@ -113,6 +113,7 @@ export type CapsuleRunFailure = 'not_reproducible' | 'baseline_fails' | 'redacti
 export interface CapsuleConditionView {
   readonly id: string;
   readonly kind: string;
+  readonly source: CapsuleConditionSource;
   readonly label: string;
   /** What a healthy customer on the same plan has instead. */
   readonly baselineLabel: string | null;
@@ -120,8 +121,12 @@ export interface CapsuleConditionView {
   readonly requires: readonly string[];
 }
 
+/** Where a condition came from: the customer's hidden setup, or a (simulated) trigger picked for the run. */
+export type CapsuleConditionSource = 'setup' | 'trigger';
+
 export interface CapsuleProofRow {
   readonly label: string;
+  readonly source: CapsuleConditionSource;
   /** Labels removed for this probe: the condition, and anything that needs it. */
   readonly removed: readonly string[];
   readonly outcome: 'passes' | 'fails_same' | 'fails_other';
@@ -171,7 +176,17 @@ export type CapsulePanelView =
   | { readonly status: 'UNAVAILABLE'; readonly message: string }
   | { readonly status: 'UNLINKED'; readonly tenants: readonly CapsuleTenantOption[] }
   | { readonly status: 'READY'; readonly link: CapsuleLinkView; readonly lastFailure: CapsuleRunFailure | null }
-  | { readonly status: 'RUNNING'; readonly link: CapsuleLinkView; readonly phase: CapsulePhase; readonly probes: number; readonly startedAt: string }
+  | {
+      readonly status: 'RUNNING';
+      readonly link: CapsuleLinkView;
+      readonly phase: CapsulePhase;
+      readonly probes: number;
+      readonly startedAt: string;
+      /** Null until the shrink starts. */
+      readonly differences: number | null;
+      /** Each smaller set of differences seen to fail the same way, e.g. [38, 19, 7, 3]. */
+      readonly trail: readonly number[];
+    }
   | { readonly status: 'CAPSULE'; readonly link: CapsuleLinkView; readonly capsule: CapsuleSummary };
 
 export type CapsuleResult = { readonly ok: boolean; readonly message: string; readonly view: CapsulePanelView };
