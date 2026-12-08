@@ -1,0 +1,114 @@
+# Platform checks (Reprobase step zero)
+
+These are the results of step zero and the day-one checks in `REPROBASE_PLAN.md` section 3. Each check
+is marked **Done**, **Partial** (some evidence, not settled) or **Open** (needs the sandbox, a Forge login
+or code that does not exist yet). Update this file when a check changes status.
+
+Started 2026-12-08 on branch `reprobase-addition`.
+
+## 1. Line endings
+
+- **Done.** The index was already LF for all 171 tracked files, but this clone's global
+  `core.autocrlf=true` had checked the working tree out as CRLF. `git status` was clean anyway, so the
+  "every file shows as modified" symptom in the plan did not appear here.
+- The CRLF working tree **does** break `npm run verify` on Windows, though, in two places:
+  - `check:scopes` reports both manifests as having no scopes, because
+    `scripts/check-scope-boundary.mjs` splits on `\n`, so comment lines keep a trailing `\r` and stop
+    the scan.
+  - The `tests/mcp.test.ts` contract test "the diff command agents are told to run is one and the
+    same everywhere" fails, because it looks for the command followed by `\n` in `docs/agents.md`.
+- Fix applied: repository-local `core.autocrlf=input`, then `git rm --cached -r . && git reset --hard`.
+  The working tree is now LF (`w/lf` for all 171 files) and both checks pass.
+- Follow-up worth doing: commit a `.gitattributes` with `* text=auto eol=lf`, so a fresh Windows clone
+  (a teammate's or a judge's) does not hit the same two failures.
+
+## 2. Branch and environments
+
+- Work happens on `reprobase-addition` (the plan says `reprobase`; the team chose this name). `main`
+  stays as the submitted v2.1.0.
+- Nothing has been deployed. New work goes to the Forge `development` environment only.
+
+## 3. Baseline `npm ci && npm run verify`
+
+**Green on commit `d69ea42` (main), 2026-12-08, Windows 11, after the LF re-checkout.**
+
+| Step | Result |
+|---|---|
+| `npm ci` | OK, 1008 packages, about 15 min on this machine. `npm audit` reports 37 advisories (3 low, 15 moderate, 17 high, 2 critical); not triaged yet |
+| `typecheck` | OK |
+| `test` (`node --test`) | 670 / 670 pass |
+| `test:verification` (vitest) | 152 / 152 pass, 4 files |
+| `test:adversarial` (vitest) | 105 / 105 pass, 2 files |
+| `check:no-any` | OK (run with `grep -P`, see below) |
+| `check:scopes` | OK (Gate: 3 scopes; Brain: 6 scopes) |
+| `bundle` | OK. Gate `dist/index.js` 1314 kB, Brain `dist/index.js` 1141 kB |
+
+How this machine differs from CI (`.github/workflows/ci.yml`: ubuntu-latest, Node from `.nvmrc` = 24,
+ripgrep installed), and how the baseline was run anyway:
+
+- **Node 22.17 locally, 24 required.** Node 22.17 has no TypeScript stripping by default, so the run
+  used `NODE_OPTIONS=--experimental-strip-types`. Install Node 24 locally to match CI.
+- **npm runs scripts in `cmd.exe` on Windows.** `check:no-any` starts with `!`, which `cmd.exe` cannot
+  run. The run set `npm_config_script_shell` to Git Bash.
+- **ripgrep is not installed.** Under bash, `! rg ...` turns "command not found" into a pass (the CI file
+  warns about this). The same pattern was run with `grep -rnP` instead and found no matches. Install
+  ripgrep before trusting a local `npm run verify`.
+
+To reproduce on Windows until these are fixed (Git Bash):
+
+```sh
+export npm_config_script_shell="C:/Program Files/Git/usr/bin/bash.exe"
+export NODE_OPTIONS=--experimental-strip-types   # only on Node < 22.18
+npm run verify
+```
+
+## 4. Day-one checks
+
+### 4.1 Shrink run inside a Brain queue consumer (target: whole capsule under 10 s)
+
+- **Open.** `packages/capsule` and `packages/demo-saas` do not exist yet. Time this once bug 1 shrinks
+  in a unit test (exit check for 8–9 Dec). Measure both the pure `ddmin` time under `node --test` and
+  one real run inside `analysis-consumer`-style consumer in the development environment.
+- Budget already available: Brain's `analysis-worker-fn` is declared with `timeoutSeconds: 300`
+  (`apps/brain/manifest.yml`). A new capsule consumer can use the same value.
+
+### 4.2 How Gate learns a rerun result (plan section 6.3)
+
+- **Partial: leaning to option 1, not yet tested against the sandbox.**
+- Gate's scopes today are `read:pullrequest:bitbucket`, `read:repository:bitbucket` and `storage:app`
+  (`apps/gate/manifest.yml`). Option 1 needs a pipeline read scope, `read:pipeline:bitbucket`
+  (**VERIFY** the exact name in the Forge Bitbucket scope list). It ends in `:bitbucket`, so
+  `npm run check:scopes` will still pass.
+- Adding a scope changes Gate's permissions, so existing installs must accept an upgrade. That fits
+  the planned v3.0.0 major release.
+- Do **not** use Bitbucket commit build statuses as the signal: anyone with write access, an agent
+  included, can post one for any commit. Gate has to read the Pipelines run itself (pipeline uuid,
+  target commit equals the PR head commit, the capsule step's result).
+- Caveat for both options: the custom pipeline is defined in `bitbucket-pipelines.yml` at the commit it
+  runs on, so a pull request can change what "the capsule step" does. That is why plan section 6.2
+  makes any change to `bitbucket-pipelines.yml`, capsule files or the runner CRITICAL in
+  `noise-gate.ts`. The two pieces are one defence and must ship together.
+- To settle it: in the sandbox, run a custom pipeline on a PR head commit, then call
+  `GET /2.0/repositories/{workspace}/{repo}/pipelines/?target.commit.hash=...` (and the steps endpoint)
+  from Gate with the new scope. Record whether Forge `asApp()` can read it.
+
+### 4.3 Judges' sandbox `one-atlas-hfre` reachable from outside
+
+- **Partial.** `https://one-atlas-hfre.atlassian.net/status` returned HTTP 200 from an outside network
+  with no login (2026-12-08), so the site is not behind an IP allowlist for anonymous traffic.
+- Still open: sign in with an account outside the team and confirm it can open the Jira project and the
+  Bitbucket demo repository (IP allowlists in Atlassian Guard apply after login).
+
+### 4.4 `jira:issuePanel` and `jira:globalPage` without a disruptive scope change
+
+- **Partial: no new scopes expected from the manifest; VERIFY with `forge lint` and a development deploy.**
+- Brain already holds `read:jira-work`, `write:jira-work` (enough for the tenant link stored as an issue
+  property and for seeding demo issues) and `storage:app` (capsule records).
+- Custom UI issue panels and global pages do not need scopes of their own, and a new queue consumer
+  does not either. Adding modules without new scopes or egress should not make admins re-consent.
+- Two things **would** change permissions, so keep them out of the Demo Lab path:
+  - Live mode's state export URL needs a new `external.fetch.backend` entry. Prefer making it a
+    configurable remote declared only when Live mode ships, or document it as part of v3.0.0.
+  - Any Bitbucket scope in Brain (forbidden by `check:scopes`).
+- To settle it: add the two modules, run `forge lint`, deploy to `development`, and check whether
+  `forge install --upgrade` on the dev site asks for new consent.
