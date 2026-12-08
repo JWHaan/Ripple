@@ -146,3 +146,10 @@ npm run verify
   - that the `reprobase-api` web trigger URL from `webTrigger.getUrl` takes a `/v1/capsules/{id}`
     suffix as `userPath`, as the MCP endpoint does;
   - that `kvs.setSecret`/`getSecret` work from the admin resolver and the queue consumer alike.
+- **Update, 8 Dec (capsule actions for agents landed):** `get-capsule`, `list-capsules` and
+  `rerun-capsule` are now Forge actions on the Rovo agent and in `rovo:mcp`, and
+  `reprobase_get_capsule`, `reprobase_list_capsules` and `reprobase_rerun_capsule` are on the MCP
+  endpoint. No new scope: Rovo's issue check runs `asUser` under `read:jira-work`. Checked against
+  the Forge action reference (updated 3 Aug 2026): `inputs` is mandatory, so `list-capsules` has one
+  optional `status` input rather than none, and `TRIGGER` is a valid `actionVerb`. VERIFY with
+  `forge lint` on a Node the CLI accepts, and on the dev deploy that Rovo offers the three actions.

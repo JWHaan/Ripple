@@ -4,11 +4,11 @@
  * FAIL_IF_EXISTS race and reads the winner's key, so every redaction on a site uses the same one.
  */
 import { Queue } from '@forge/events';
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import type { Capsule } from '@ripple/capsule';
-import { err, errorMessage, MIN_SECRET_LENGTH, ok, type JiraIssueKey, type Result } from '@ripple/contracts';
+import { err, errorMessage, MIN_SECRET_LENGTH, ok, parseJiraIssueKey, type JiraIssueKey, type Result } from '@ripple/contracts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { CAPSULE_QUEUE, CAPSULE_STORAGE, redactionKeyFrom, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleQueue, type CapsuleStore } from '../capsules.ts';
+import { CAPSULE_QUEUE, CAPSULE_STORAGE, MAX_SCANNED_CAPSULES, redactionKeyFrom, type StoredCapsule, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleQueue, type CapsuleStore } from '../capsules.ts';
 import { demoLabSource } from '../demo-lab.ts';
 import { liveSource, unavailableSource } from '../live-source.ts';
 import type { ReprobaseMode } from '../ui-contract.ts';
@@ -44,6 +44,18 @@ export const capsuleStore: CapsuleStore = {
     const capsule = (await kvs.get<Capsule>(CAPSULE_STORAGE.capsule(issueKey))) ?? null;
     // The issue may hold a newer capsule by now; the id asked for is the one answered, or nothing.
     return capsule?.id === capsuleId ? capsule : null;
+  },
+  async listCapsules(): Promise<readonly StoredCapsule[]> {
+    const ids = await kvs.query().where('key', WhereConditions.beginsWith(CAPSULE_STORAGE.byId(''))).limit(MAX_SCANNED_CAPSULES).getMany<string>();
+    const found = await Promise.all(
+      ids.results.map(async ({ key, value }): Promise<StoredCapsule | null> => {
+        const issueKey = parseJiraIssueKey(value);
+        const capsule = issueKey === null ? null : ((await kvs.get<Capsule>(CAPSULE_STORAGE.capsule(issueKey))) ?? null);
+        // An id whose issue was reset, or now holds a newer capsule, lists nothing.
+        return issueKey !== null && capsule !== null && CAPSULE_STORAGE.byId(capsule.id) === key ? { issueKey, capsule } : null;
+      }),
+    );
+    return found.filter((entry): entry is StoredCapsule => entry !== null);
   },
   async clearRun(issueKey: JiraIssueKey): Promise<void> {
     await kvs.delete(CAPSULE_STORAGE.job(issueKey));

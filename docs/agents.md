@@ -19,6 +19,20 @@ overrides, and nothing a tool writes is read by the merge check.
 | `ripple_simulate_impact` | reads | What a diff would trigger against the main branch, before anything is pushed. Same classifier as the real gate; stores nothing |
 | `ripple_petition_consent` | asks | Posts the agent's justification on that space's Jira consent card, tags the people who may sign, and answers `PENDING_HUMAN_REVIEW`. Never anything more |
 
+Reprobase adds three capsule tools on the same endpoint and in the same Rovo agent. A capsule is the
+replayable record of a bug that one customer hits, kept on its Jira issue: the minimal conditions
+that cause it, proof that each is needed, and how many other customers share them.
+
+| Tool | Reads or reruns | What it returns |
+|---|---|---|
+| `reprobase_get_capsule` | reads | The capsule on an issue: conditions in plain words, the proof, exposure, reruns, the builds it can replay on, and a fix prompt |
+| `reprobase_list_capsules` | reads | The newest capsules the caller may see (at most 20), optionally only `failing`, `fixed` or `regressed` ones |
+| `reprobase_rerun_capsule` | reruns | Replays the failing scenario on one of the capsule's builds and records `passes`, `fails_same` or `fails_other`. The only evidence that a fix works |
+
+No capsule tool takes a condition, a proof or an outcome as input: Reprobase computes every one.
+They need no Bitbucket pairing, never use the Teamwork Graph or the Forge LLM, and a capsule whose
+hash no longer matches says so (`intact: false`), offers no fix prompt and is not replayed.
+
 The schemas are in [`packages/contracts/src/mcp.ts`](../packages/contracts/src/mcp.ts), the tools in
 [`apps/brain/src/mcp`](../apps/brain/src/mcp), and the end-to-end tests in
 [`tests/mcp.test.ts`](../tests/mcp.test.ts).
@@ -147,10 +161,17 @@ the Jira space that owns the service. `petition-consent` is declared as a write,
 ask first; Ripple does not rely on that. Somebody whose Jira permissions cannot be read gets the same
 answer for every repository, and a repository they may not see answers as a missing one does.
 
+**Capsules.** Over MCP, a token may read and rerun any capsule on the site, as a Reprobase CLI token
+may: a capsule holds redacted state only, and tokens are issued by a Jira admin. Through Rovo, a
+capsule shows only if the person chatting can open its issue; an issue they cannot see answers as a
+missing one. `rerun-capsule` is declared with the `TRIGGER` verb, so automation rules never call it.
+
 ## Know before you rely on it
 
 - The agent interface has not run on a real Forge site yet. It is tested against stand-ins for Forge,
   Jira and Bitbucket, and the endpoint against the official MCP client.
+- Capsule listing reads at most 100 capsule records, newest 20 shown. A site with more capsules
+  lists only some of them.
 - `rovo:mcp` is in Preview. From 5 January 2027 Forge requires an `app.rovo` block for it, which no
   published Forge CLI accepts yet, so deployments after that date need a manifest change.
 - Jira may or may not notify people an app mentions. Ripple tags reviewers and never claims that

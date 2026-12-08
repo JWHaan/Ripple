@@ -1,5 +1,5 @@
 /** Tier 3. The loop an agent runs, over the MCP wire, with Gate's merge check as the judge. */
-import { MCP_TOOLS, getBlockingPoliciesOutputSchema, petitionConsentOutputSchema } from '@ripple/contracts';
+import { AGENT_TOOLS, getBlockingPoliciesOutputSchema, petitionConsentOutputSchema } from '@ripple/contracts';
 import { describe, expect, test } from 'vitest';
 import { BILLING_DEV, BILLING_LEAD, OUTSIDER, PORTAL_LEAD, RATIONALE, REPO, SPONSOR, TOKENS_FILE, USER_U, adfNodes, adfText, must, sha, world, type World } from './harness.ts';
 
@@ -40,13 +40,23 @@ describe('3.1 discovering the blocked state', () => {
     expect(await w.merge()).toBe('MERGE_BLOCKED');
   });
 
-  test('initialize and tools/list advertise exactly the three tools, none of which can approve', async () => {
+  test('initialize and tools/list advertise exactly the three consent and three capsule tools, none of which can approve', async () => {
     const w = await blocked();
     const initialized = await w.http('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent', version: '1' } });
     expect(initialized.body.result).toMatchObject({ protocolVersion: '2025-11-25', capabilities: { tools: {} } });
-    const { tools } = must((await w.http('tools/list', {})).body.result) as { tools: typeof MCP_TOOLS };
-    expect(tools.map(({ name }) => name)).toEqual(['ripple_get_blocking_policies', 'ripple_simulate_impact', 'ripple_petition_consent']);
+    const { tools } = must((await w.http('tools/list', {})).body.result) as { tools: typeof AGENT_TOOLS };
+    expect(tools.map(({ name }) => name)).toEqual([
+      'ripple_get_blocking_policies',
+      'ripple_simulate_impact',
+      'ripple_petition_consent',
+      'reprobase_get_capsule',
+      'reprobase_list_capsules',
+      'reprobase_rerun_capsule',
+    ]);
     for (const { name, inputSchema } of tools) expect(inputSchema, `${name} must be closed to other fields`).toMatchObject({ type: 'object', additionalProperties: false });
+    // No input of any tool can carry a decision: no approval, signature, override, outcome, proof or status to set.
+    const inputs = tools.flatMap(({ inputSchema }) => Object.keys((inputSchema as { properties?: object }).properties ?? {}));
+    for (const forbidden of [/approv/, /sign/, /override/, /outcome/, /proof/, /verdict/]) expect(inputs.filter((field) => forbidden.test(field)), String(forbidden)).toEqual([]);
   });
 
   test.each([

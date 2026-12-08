@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MCP_TOOLS, MCP_TOOL_NAMES, err, ok, parseAccountId, type McpToolName, type WebTriggerRequestShape, type WebTriggerResponseShape } from '@ripple/contracts';
+import { AGENT_TOOLS, AGENT_TOOL_NAMES, CAPSULE_TOOL_NAMES, err, ok, parseAccountId, type AgentToolName, type WebTriggerRequestShape, type WebTriggerResponseShape } from '@ripple/contracts';
 import type { AgentPrincipal, ToolOutcome } from './ports.ts';
 import { handleMcp, type McpPorts } from './protocol.ts';
 
@@ -18,8 +18,10 @@ const PRINCIPAL: AgentPrincipal = { kind: 'TOKEN', agent: 'CI', onBehalfOf: ADMI
 const OUTPUT: ToolOutcome = ok({ head_commit_sha: 'a'.repeat(40), merge_status: 'BLOCKED', blockers: [] });
 
 interface Run {
+  /** Which runner was asked: Ripple's consent tools, or Reprobase's capsule tools. */
+  readonly port: 'run' | 'runCapsule';
   readonly principal: AgentPrincipal;
-  readonly name: McpToolName;
+  readonly name: AgentToolName;
   readonly args: unknown;
 }
 
@@ -60,7 +62,12 @@ function harness(): Harness {
         return h.allowed;
       },
       run: async (principal, name, args) => {
-        h.runs.push({ principal, name, args });
+        h.runs.push({ port: 'run', principal, name, args });
+        failIf('run');
+        return h.outcome;
+      },
+      runCapsule: async (principal, name, args) => {
+        h.runs.push({ port: 'runCapsule', principal, name, args });
         failIf('run');
         return h.outcome;
       },
@@ -113,7 +120,7 @@ function legacy(method: string, params?: unknown, headers: HeaderInput = {}): We
   return post(rpc(method, params), headers);
 }
 
-const TOOL: McpToolName = 'ripple_get_blocking_policies';
+const TOOL: AgentToolName = 'ripple_get_blocking_policies';
 const ARGS = { pr_id: '7', repo_slug: 'app', workspace: MARKER };
 const CALL = { name: TOOL, arguments: ARGS };
 
@@ -446,14 +453,14 @@ test('legacy version header: supported or absent is accepted; present and anythi
   assert.deepEqual(resultOf(await harness().send(legacy('ping', undefined, { 'MCP-Protocol-Version': ['1999-01-01', '2025-06-18'] }))), {});
 });
 
-test('legacy: ping is empty, tools/list is exactly MCP_TOOLS in order', async () => {
+test('legacy: ping is empty, tools/list is exactly AGENT_TOOLS in order', async () => {
   assert.deepEqual(resultOf(await harness().send(legacy('ping'))), {});
   for (const params of [undefined, {}, [], { cursor: MARKER }, { _meta: {} }, { _meta: { progressToken: 1 } }, { _meta: MARKER }]) {
     const result = resultOf(await harness().send(legacy('tools/list', params)));
-    assert.deepEqual(result, { tools: JSON.parse(JSON.stringify(MCP_TOOLS)) });
+    assert.deepEqual(result, { tools: JSON.parse(JSON.stringify(AGENT_TOOLS)) });
   }
   const tools = resultOf(await harness().send(legacy('tools/list')))['tools'] as readonly { readonly name: string }[];
-  assert.deepEqual(tools.map((tool) => tool.name), [...MCP_TOOL_NAMES]);
+  assert.deepEqual(tools.map((tool) => tool.name), [...AGENT_TOOL_NAMES]);
 });
 
 test('legacy: an unknown method is 200 with -32601, and server/discover is unknown', async () => {
@@ -587,9 +594,9 @@ test('modern server/discover: exactly the documented result', async () => {
   assertIdle(h);
 });
 
-test('modern tools/list: exactly MCP_TOOLS in order, with resultType, ttlMs and a private cacheScope', async () => {
+test('modern tools/list: exactly AGENT_TOOLS in order, with resultType, ttlMs and a private cacheScope', async () => {
   const result = resultOf(await harness().send(modern('tools/list')));
-  assert.deepEqual(result, { resultType: 'complete', tools: JSON.parse(JSON.stringify(MCP_TOOLS)), ttlMs: 3_600_000, cacheScope: 'private' });
+  assert.deepEqual(result, { resultType: 'complete', tools: JSON.parse(JSON.stringify(AGENT_TOOLS)), ttlMs: 3_600_000, cacheScope: 'private' });
 });
 
 test('modern: initialize, ping and unknown methods are 404 with -32601', async () => {
@@ -610,11 +617,12 @@ const ERAS = [
 
 for (const { era, invalid, call, extra } of ERAS) {
   test(`tools/call (${era}): runs the named tool once, as the authenticated principal, with the arguments as sent`, async () => {
-    for (const name of MCP_TOOL_NAMES) {
+    for (const name of AGENT_TOOL_NAMES) {
       const h = harness();
       const args = { [MARKER]: [1, null, { deep: MARKER }], pr_id: '7' };
       assert.equal(resultOf(await h.send(call({ name, arguments: args })))['isError'], false);
       assert.equal(h.runs.length, 1);
+      assert.equal(h.runs[0]?.port, CAPSULE_TOOL_NAMES.some((capsule) => capsule === name) ? 'runCapsule' : 'run', name);
       assert.equal(h.runs[0]?.principal, PRINCIPAL);
       assert.equal(h.runs[0]?.name, name);
       assert.deepEqual(h.runs[0]?.args, args);

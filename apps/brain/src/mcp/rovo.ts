@@ -5,8 +5,9 @@
  * id in it is just text, and everything but the tool's own inputs is left behind.
  */
 import { createHash } from 'node:crypto';
-import { decodeValue, err, errorMessage, ok, parseAccountId, type AccountId, type McpToolError, type McpToolIo, type McpToolName, type Result, type SpaceKey } from '@ripple/contracts';
+import { decodeValue, err, errorMessage, ok, parseAccountId, type AccountId, type CapsuleToolIo, type CapsuleToolName, type JiraIssueKey, type McpToolError, type McpToolIo, type McpToolName, type Result, type SpaceKey } from '@ripple/contracts';
 import { z } from 'zod';
+import { isCapsuleTool, type CapsuleToolRunner } from './capsule-tools.ts';
 import type { AgentPrincipal, ToolRunner } from './ports.ts';
 import { INTERNAL, NOT_FOUND } from './tools.ts';
 
@@ -27,11 +28,18 @@ export interface RovoPorts {
 }
 
 type Inputs = { readonly [N in McpToolName]: { readonly required: readonly (keyof McpToolIo[N]['input'])[]; readonly optional: readonly (keyof McpToolIo[N]['input'])[] } };
+type CapsuleInputs = { readonly [N in CapsuleToolName]: { readonly required: readonly (keyof CapsuleToolIo[N]['input'])[]; readonly optional: readonly (keyof CapsuleToolIo[N]['input'])[] } };
 
 const INPUTS: Inputs = {
   ripple_get_blocking_policies: { required: ['pr_id', 'repo_slug', 'workspace'], optional: [] },
   ripple_simulate_impact: { required: ['repo_slug', 'workspace', 'diff'], optional: [] },
   ripple_petition_consent: { required: ['pr_id', 'downstream_space', 'justification'], optional: ['migration_strategy', 'automated_test_evidence_url'] },
+};
+
+const CAPSULE_INPUTS: CapsuleInputs = {
+  reprobase_get_capsule: { required: ['issue_key'], optional: [] },
+  reprobase_list_capsules: { required: [], optional: ['status'] },
+  reprobase_rerun_capsule: { required: ['issue_key', 'build'], optional: [] },
 };
 
 const RATE_LIMITED: McpToolError = { code: 'RATE_LIMITED', message: 'Too many calls. Wait a minute and try again.', retryable: true };
@@ -48,10 +56,10 @@ export function rovoCaller(context: unknown): AccountId | null {
 }
 
 /** Pure: the tool's own inputs and nothing else. An optional input sent empty counts as left out. */
-export function rovoArguments(name: McpToolName, payload: unknown): Record<string, unknown> {
+export function rovoArguments(name: McpToolName | CapsuleToolName, payload: unknown): Record<string, unknown> {
   if (typeof payload !== 'object' || payload === null) return {};
   const read = (field: string): unknown => (Object.hasOwn(payload, field) ? Reflect.get(payload, field) : undefined);
-  const { required, optional } = INPUTS[name];
+  const { required, optional }: { readonly required: readonly string[]; readonly optional: readonly string[] } = isCapsuleTool(name) ? CAPSULE_INPUTS[name] : INPUTS[name];
   const present = [...required, ...optional.filter((field) => read(field) !== '')].filter((field) => read(field) !== undefined);
   return Object.fromEntries(present.map((field) => [field, read(field)]));
 }
@@ -89,6 +97,39 @@ async function outcomeOf(ports: RovoPorts, name: McpToolName, payload: unknown, 
 export async function runRovoAction(ports: RovoPorts, name: McpToolName, payload: unknown, context: unknown): Promise<object> {
   try {
     const outcome = await outcomeOf(ports, name, payload, context);
+    console.log(`rovo ${name}: ${outcome.ok ? 'ok' : outcome.error.code}`);
+    return outcome.ok ? outcome.value : { error: outcome.error };
+  } catch (cause) {
+    console.error(`rovo ${name} failed: ${errorMessage(cause)}`);
+    return { error: INTERNAL };
+  }
+}
+
+// --- Reprobase capsule actions ------------------------------------------------------------
+
+export interface RovoCapsulePorts {
+  /** Can Jira be asked anything as the person chatting? */
+  canAskJira(): Promise<boolean>;
+  /** May the person chatting see this issue? Asked as them. */
+  mayReadIssue(issueKey: JiraIssueKey): Promise<Result<boolean, string>>;
+  allowCall(callerId: string): Promise<boolean>;
+  /** The capsule tools. They need no Bitbucket pairing. */
+  capsules(): Promise<CapsuleToolRunner>;
+}
+
+async function capsuleOutcomeOf(ports: RovoCapsulePorts, name: CapsuleToolName, payload: unknown, context: unknown): Promise<Result<object, McpToolError>> {
+  const accountId = rovoCaller(context);
+  if (accountId === null) return err(NOT_FOUND);
+  if (!(await ports.allowCall(callerId(accountId)))) return err(RATE_LIMITED);
+  if (!(await ports.canAskJira())) return err(CANNOT_ASK);
+  const run = await ports.capsules();
+  return run({ agent: ROVO_AGENT, mayReadIssue: (issueKey) => ports.mayReadIssue(issueKey) }, name, rovoArguments(name, payload));
+}
+
+/** Answers one capsule action. Never throws. */
+export async function runRovoCapsuleAction(ports: RovoCapsulePorts, name: CapsuleToolName, payload: unknown, context: unknown): Promise<object> {
+  try {
+    const outcome = await capsuleOutcomeOf(ports, name, payload, context);
     console.log(`rovo ${name}: ${outcome.ok ? 'ok' : outcome.error.code}`);
     return outcome.ok ? outcome.value : { error: outcome.error };
   } catch (cause) {

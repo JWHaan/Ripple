@@ -1,8 +1,8 @@
 /** In-memory fakes for the capsule service and the Demo Lab. Values go through JSON, as in Forge KVS. */
 import type { Capsule } from '@ripple/capsule';
 import { err, ok, parseJiraIssueKey, type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
-import type { CapsuleJob, CapsuleLink, CapsuleStore } from '../capsules.ts';
-import type { BuiltTenant, DemoIssue, DemoJira, DemoLabStore, NewIssue } from '../demo-lab.ts';
+import { MAX_SCANNED_CAPSULES, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleStore } from '../capsules.ts';
+import { demoLabSource, type BuiltTenant, type DemoIssue, type DemoJira, type DemoLabStore, type NewIssue } from '../demo-lab.ts';
 import type { DemoProject } from '../ui-contract.ts';
 
 function jsonMap(writes: string[]) {
@@ -45,10 +45,33 @@ export function memoryStore(): CapsuleStore & { readonly writes: string[] } {
       const capsule = issueKey === null ? null : map.get<Capsule>(`capsule:${issueKey}`);
       return capsule?.id === capsuleId ? capsule : null;
     },
+    listCapsules: async () => {
+      const held = [...map.data.keys()].filter((key) => key.startsWith('capsule-id:')).slice(0, MAX_SCANNED_CAPSULES);
+      return held.flatMap((key) => {
+        const issueKey = parseJiraIssueKey(map.get<string>(key) ?? '');
+        const capsule = issueKey === null ? null : map.get<Capsule>(`capsule:${issueKey}`);
+        return issueKey !== null && capsule !== null && `capsule-id:${capsule.id}` === key ? [{ issueKey, capsule }] : [];
+      });
+    },
     clearRun: async (issueKey) => {
       map.data.delete(`job:${issueKey}`);
       map.data.delete(`capsule:${issueKey}`);
     },
+  };
+}
+
+/** A capsule service on Demo Lab with in-memory storage. Jobs are queued in `queued`, not run. */
+export function memoryCapsules(now: () => Date = () => new Date('2026-12-08T09:00:00Z')): CapsuleDeps & { readonly queued: { readonly issueKey: JiraIssueKey; readonly jobId: string }[] } {
+  const queued: { readonly issueKey: JiraIssueKey; readonly jobId: string }[] = [];
+  let ids = 0;
+  return {
+    queued,
+    store: memoryStore(),
+    queue: { enqueue: async (job) => (queued.push(job), ok(undefined)) },
+    source: demoLabSource(memoryLab()),
+    redactionKey: async () => 'k'.repeat(64),
+    newId: () => `job-${(ids += 1)}`,
+    now,
   };
 }
 

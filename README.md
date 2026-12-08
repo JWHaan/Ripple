@@ -311,7 +311,7 @@ the root of trust between the two apps.
 
 ## Agent interface (MCP / Rovo)
 
-Three tools, served to MCP clients (Claude Code, Cursor, Devin) over a token-authenticated HTTP
+Three consent tools, served to MCP clients (Claude Code, Cursor, Devin) over a token-authenticated HTTP
 endpoint and to Atlassian Rovo as Forge actions. A Jira admin issues each agent token (scoped to
 named repositories, up to 90 days, stored only as a hash) and can revoke it.
 
@@ -320,6 +320,10 @@ named repositories, up to 90 days, stored only as a hash) and can revoke it.
 | `ripple_get_blocking_policies` | reads | Head commit, `PASSED` / `BLOCKED` / `NEEDS_RISK_OFFICER`, and per blocking space: team, files, signatures so far, who may still sign |
 | `ripple_simulate_impact` | reads | What a diff would trigger against the main branch before anything is pushed. Same classifier as the gate; stores nothing |
 | `ripple_petition_consent` | asks | Posts the agent's justification on the space's Jira consent card, tags who may sign, answers `PENDING_HUMAN_REVIEW`. Never more |
+
+Reprobase adds three capsule tools on the same endpoint and agent: `reprobase_get_capsule`,
+`reprobase_list_capsules` and `reprobase_rerun_capsule`. They read capsules and replay them on a
+build; none can write a condition, a proof or a rerun result. See [docs/agents.md](docs/agents.md).
 
 The MCP endpoint ran live on the Forge development environment in the 2026-12-02 staging run
 (Scenarios C and E); it has not yet run against a production install. Full specification (agent

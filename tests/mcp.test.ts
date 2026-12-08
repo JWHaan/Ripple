@@ -9,7 +9,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+  CAPSULE_TOOLS,
   DIFF_COMMAND,
+  getCapsuleInputSchema,
+  listCapsulesInputSchema,
+  rerunCapsuleInputSchema,
   MAX_SIMULATED_DIFF_CHARS,
   MCP_TOOLS,
   MCP_TOOL_NAMES,
@@ -18,22 +22,28 @@ import {
   getBlockingPoliciesOutputSchema,
   ok,
   parseAccountId,
+  parseJiraIssueKey,
   parsePetitionPr,
   petitionConsentInputSchema,
   petitionConsentOutputSchema,
   simulateImpactInputSchema,
   simulateImpactOutputSchema,
   type GetBlockingPoliciesOutput,
+  type CapsuleToolName,
   type McpToolName,
   type PetitionConsentOutput,
   type RosterMember,
   type SimulateImpactOutput,
 } from '@ripple/contracts';
+import { linkTenant, runCapsuleJob, startReproduce } from '../apps/brain/src/capsules.ts';
 import { approveConsent, consentView } from '../apps/brain/src/consent.ts';
 import { handleMcp } from '../apps/brain/src/mcp/protocol.ts';
 import { runRovoAction } from '../apps/brain/src/mcp/rovo.ts';
 import { authenticateToken, claimCall, issueToken, revokeToken } from '../apps/brain/src/mcp/tokens.ts';
+import { capsuleToolRunner, tokenCapsuleAccess } from '../apps/brain/src/mcp/capsule-tools.ts';
+import type { AgentPrincipal } from '../apps/brain/src/mcp/ports.ts';
 import { toolRunner } from '../apps/brain/src/mcp/tools.ts';
+import { memoryCapsules } from '../apps/brain/src/testing/capsule-fakes.ts';
 import { handleIssueUpdated } from '../apps/brain/src/override.ts';
 import type { AgentTokenStore } from '../apps/brain/src/ports.ts';
 import { APP_LEAD, AUTHOR, MIA, MO, MOBILE_TEAM, person, space } from '../apps/brain/src/testing/fakes.ts';
@@ -71,6 +81,7 @@ interface Answer {
 async function world(options: { readonly diff?: string; readonly yml?: string | null } = {}) {
   const wired = wire();
   const { gate, brain, brainDeps, gateDeps } = wired;
+  const capsuleDeps = memoryCapsules(gateDeps.now);
   gate.bitbucket.diff = options.diff ?? TOKEN_DIFF;
   if (options.yml !== null) gate.bitbucket.files.set('ripple.yml', options.yml ?? RIPPLE_YML);
   gate.bitbucket.authorAccountId = AUTHOR.accountId;
@@ -85,11 +96,12 @@ async function world(options: { readonly diff?: string; readonly yml?: string | 
     return issued.value.token;
   };
   let id = 0;
-  const call = async (token: string, name: McpToolName, args: object): Promise<Answer> => {
+  const call = async (token: string, name: McpToolName | CapsuleToolName, args: object): Promise<Answer> => {
     const ports = {
       authenticate: (bearer: string) => authenticateToken(tokens, context, bearer),
       allowCall: (tokenId: string) => claimCall(tokens, tokenId, gateDeps.now()),
       run: toolRunner(brainDeps),
+      runCapsule: (principal: AgentPrincipal, name: CapsuleToolName, args: object) => capsuleToolRunner(capsuleDeps)(tokenCapsuleAccess(principal), name, args),
       log: (line: string) => void logs.push(line),
     };
     const body = JSON.stringify({ jsonrpc: '2.0', id: (id += 1), method: 'tools/call', params: { name, arguments: args } });
@@ -110,6 +122,7 @@ async function world(options: { readonly diff?: string; readonly yml?: string | 
   const refusal = async (name: McpToolName, args: object, as = token): Promise<string | undefined> => (await call(as, name, args)).error?.code;
   return {
     ...wired,
+    capsuleDeps,
     tokens,
     token,
     issue,
@@ -235,6 +248,55 @@ test('contract: what the published JSON Schema accepts is exactly what the code 
   assert.equal(simulateImpactInputSchema.safeParse({ workspace: 'a', repo_slug: 'b', diff: 'x'.repeat(MAX_SIMULATED_DIFF_CHARS + 1) }).success, false);
 });
 
+test('contract: three capsule tools, none of which takes a condition, a proof or an outcome', () => {
+  assert.deepEqual(CAPSULE_TOOLS.map((tool) => tool.name), ['reprobase_get_capsule', 'reprobase_list_capsules', 'reprobase_rerun_capsule']);
+  assert.deepEqual(
+    CAPSULE_TOOLS.map(({ inputSchema, outputSchema }) => [properties(inputSchema), inputSchema['required'] ?? [], properties(outputSchema)]),
+    [
+      [['issue_key'], ['issue_key'], ['capsule']],
+      [['status'], [], ['capsules']],
+      [['issue_key', 'build'], ['issue_key', 'build'], ['capsule_id', 'issue_key', 'build', 'outcome', 'status', 'at']],
+    ],
+  );
+  for (const { inputSchema, outputSchema } of CAPSULE_TOOLS) {
+    for (const schema of [inputSchema, outputSchema]) assert.deepEqual([schema['type'], schema['additionalProperties'], schema['$schema']], ['object', false, 'https://json-schema.org/draft/2020-12/schema']);
+  }
+  assert.deepEqual(CAPSULE_TOOLS.map((tool) => tool.annotations.readOnlyHint), [true, true, false]);
+});
+
+test('contract: what the published capsule input schemas accept is exactly what the code accepts', () => {
+  const schemas = { reprobase_get_capsule: getCapsuleInputSchema, reprobase_list_capsules: listCapsulesInputSchema, reprobase_rerun_capsule: rerunCapsuleInputSchema } as const;
+  const strings = ['', 'SUP-42', 'SUP-0', 'SUP-042', 'sup-42', 'S-1', 'SU-1', 'A'.repeat(20) + '-1', 'A'.repeat(21) + '-1', 'SUP-1234567890', 'SUP-42 ', '1.5', 'x'.repeat(40), 'x'.repeat(41), 'failing', 'fixed', 'regressed', 'passes', 'FIXED'];
+  const values: unknown[] = [...strings, null, undefined, 0, 1, true, [], {}];
+  let compared = 0;
+  for (const { name, inputSchema } of CAPSULE_TOOLS) {
+    const zod = schemas[name];
+    const fields = properties(inputSchema);
+    const base: Record<string, unknown> = { issue_key: 'SUP-42', build: '1.5', status: 'fixed' };
+    const valid = Object.fromEntries(((inputSchema['required'] ?? []) as string[]).map((field) => [field, base[field]]));
+    assert.ok(zod.safeParse(valid).success && conforms(inputSchema, valid), `${name}: the base case is valid`);
+    const candidates: unknown[] = [...values, ...fields.flatMap((field) => values.filter((value) => value !== undefined).map((value) => ({ ...valid, [field]: value }))), { ...valid, extra: 1 }, { ...valid, outcome: 'passes' }];
+    for (const candidate of candidates) {
+      assert.equal(zod.safeParse(candidate).success, conforms(inputSchema, candidate), `${name}: ${JSON.stringify(candidate)}`);
+      compared += 1;
+    }
+  }
+  assert.ok(compared > 100);
+});
+
+test('contract: each capsule action in the manifest takes exactly the inputs of its tool, and is on the agent and on Rovo MCP', () => {
+  const manifest = readFileSync(new URL('../apps/brain/manifest.yml', import.meta.url), 'utf8');
+  const inputsOf = (actionKey: string): string[] => {
+    const block = manifest.split(`\n    - key: ${actionKey}\n`)[1]?.split('\n    - key: ')[0] ?? '';
+    return [...block.matchAll(/^ {8}([a-z_]+):$/gm)].map((match) => match[1] ?? '');
+  };
+  for (const { name, inputSchema } of CAPSULE_TOOLS) {
+    const actionKey = name.replace(/^reprobase_/, '').replaceAll('_', '-');
+    assert.deepEqual(inputsOf(actionKey), properties(inputSchema), actionKey);
+    assert.equal(manifest.split(`        - ${actionKey}\n`).length - 1, 2, `${actionKey} is listed by the agent and by rovo:mcp`);
+  }
+});
+
 test('contract: the diff command agents are told to run is one and the same everywhere', () => {
   // The agent spec, and the command in it, moved from the README to docs/agents.md.
   const spec = readFileSync(new URL('../docs/agents.md', import.meta.url), 'utf8');
@@ -262,6 +324,31 @@ test('the one rule, in the source: nothing under mcp/ can make a decision, an at
       assert.ok(!new RegExp(`\\b${name}\\b`).test(source), `${file} mentions ${name}`);
     }
   }
+});
+
+// --- capsules over MCP --------------------------------------------------------------
+
+test('capsules over MCP: a token reads a capsule and reruns it; the rerun, not the agent, says it is fixed', async () => {
+  const w = await world();
+  const issueKey = parseJiraIssueKey('SUP-42');
+  assert.ok(issueKey !== null);
+  assert.equal((await w.call(w.token, 'reprobase_get_capsule', { issue_key: 'SUP-42' })).error?.code, 'NO_CAPSULE');
+
+  await linkTenant(w.capsuleDeps, issueKey, 'ledgerly-bug1-1', SPONSOR.accountId);
+  await startReproduce(w.capsuleDeps, issueKey, SPONSOR.accountId);
+  for (let job = w.capsuleDeps.queued.shift(); job !== undefined; job = w.capsuleDeps.queued.shift()) await runCapsuleJob(w.capsuleDeps, job.issueKey, job.jobId);
+
+  const read = await w.call(w.token, 'reprobase_get_capsule', { issue_key: 'SUP-42' });
+  const capsule = (read.output as { capsule: { status: string; conditions: unknown[]; builds: string[] } }).capsule;
+  assert.deepEqual([read.status, capsule.status, capsule.conditions.length, capsule.builds], [200, 'failing', 3, ['1.4', '1.5']]);
+  // An outcome cannot be sent in.
+  assert.equal((await w.call(w.token, 'reprobase_rerun_capsule', { issue_key: 'SUP-42', build: '1.4', outcome: 'passes' })).error?.code, 'INVALID_INPUT');
+  const rerun = await w.call(w.token, 'reprobase_rerun_capsule', { issue_key: 'SUP-42', build: '1.5' });
+  assert.deepEqual([(rerun.output as { outcome: string }).outcome, (rerun.output as { status: string }).status], ['passes', 'fixed']);
+  const listed = await w.call(w.token, 'reprobase_list_capsules', { status: 'fixed' });
+  assert.deepEqual((listed.output as { capsules: { issue_key: string }[] }).capsules.map((entry) => entry.issue_key), ['SUP-42']);
+  // Nothing Gate reads changed, and no token or argument was logged.
+  assert.ok(w.logs.every((line) => !line.includes(w.token) && !line.includes('ledgerly')));
 });
 
 // --- the loop an autonomous agent runs ----------------------------------------------

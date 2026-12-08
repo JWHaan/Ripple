@@ -16,6 +16,7 @@ import {
   signRequest,
   type AnalysisKey,
   type CommitSha,
+  type CapsuleToolName,
   type Decision,
   type McpToolName,
   type RosterMember,
@@ -25,7 +26,10 @@ import { expect, onTestFinished, test } from 'vitest';
 import { approveConsent } from '../../apps/brain/src/consent.ts';
 import { handleMcp } from '../../apps/brain/src/mcp/protocol.ts';
 import { authenticateToken, claimCall, issueToken } from '../../apps/brain/src/mcp/tokens.ts';
+import { capsuleToolRunner, tokenCapsuleAccess } from '../../apps/brain/src/mcp/capsule-tools.ts';
+import type { AgentPrincipal } from '../../apps/brain/src/mcp/ports.ts';
 import { toolRunner } from '../../apps/brain/src/mcp/tools.ts';
+import { memoryCapsules } from '../../apps/brain/src/testing/capsule-fakes.ts';
 import type { AgentTokenStore } from '../../apps/brain/src/ports.ts';
 import { person, space, team } from '../../apps/brain/src/testing/fakes.ts';
 import type { AdfDocument, AgentTokenRecord } from '../../apps/brain/src/types.ts';
@@ -190,6 +194,7 @@ export const keyFor = (headSha: CommitSha, prId = TEST_PR.prId): AnalysisKey => 
 export async function world(options: { readonly yml?: string; readonly diff?: string } = {}) {
   const wired = wire();
   const { gate, brain, gateDeps, brainDeps } = wired;
+  const capsuleDeps = memoryCapsules(gateDeps.now);
   gate.bitbucket.files.set('ripple.yml', options.yml ?? MONOREPO_YML);
   gate.bitbucket.diff = options.diff ?? TOKEN_PAYLOAD_DIFF;
   gate.bitbucket.authorAccountId = USER_U.accountId;
@@ -218,6 +223,7 @@ export async function world(options: { readonly yml?: string; readonly diff?: st
       authenticate: (bearer: string) => authenticateToken(tokens, context, bearer),
       allowCall: (tokenId: string) => claimCall(tokens, tokenId, gateDeps.now()),
       run: toolRunner(brainDeps),
+      runCapsule: (principal: AgentPrincipal, name: CapsuleToolName, args: object) => capsuleToolRunner(capsuleDeps)(tokenCapsuleAccess(principal), name, args),
       log: () => undefined,
     };
     const headers: Record<string, string[]> = { 'Content-Type': ['application/json'], Accept: ['application/json, text/event-stream'] };

@@ -73,9 +73,19 @@ export interface CapsuleStore {
   /** Also indexes the capsule by id. */
   putCapsule(issueKey: JiraIssueKey, capsule: Capsule): Promise<void>;
   findCapsule(capsuleId: string): Promise<Capsule | null>;
+  /** Capsules still held by their issue, in no particular order. Reads at most `MAX_SCANNED_CAPSULES` ids. */
+  listCapsules(): Promise<readonly StoredCapsule[]>;
   /** Demo Lab reset: the issue goes back to ready. The link stays. */
   clearRun(issueKey: JiraIssueKey): Promise<void>;
 }
+
+export interface StoredCapsule {
+  readonly issueKey: JiraIssueKey;
+  readonly capsule: Capsule;
+}
+
+/** A bound on what listing reads; agents see the newest few of these. */
+export const MAX_SCANNED_CAPSULES = 100;
 
 export interface CapsuleQueue {
   enqueue(job: { readonly issueKey: JiraIssueKey; readonly jobId: string }): Promise<Result<void, string>>;

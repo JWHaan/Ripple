@@ -3,9 +3,11 @@
  * accepted and only for a tool call, acting as the person the token was issued by.
  */
 import { err, type McpToolError, type WebTriggerRequestShape, type WebTriggerResponseShape, type WorkspaceUuid } from '@ripple/contracts';
+import { capsuleToolRunner, tokenCapsuleAccess } from '../mcp/capsule-tools.ts';
 import { handleMcp } from '../mcp/protocol.ts';
 import { authenticateToken, claimCall } from '../mcp/tokens.ts';
 import { toolRunner } from '../mcp/tools.ts';
+import { loadCapsuleDeps } from './capsule-store.ts';
 import { loadBrainDeps } from './deps.ts';
 import { store } from './store.ts';
 import { tokenStore } from './token-store.ts';
@@ -30,6 +32,10 @@ export async function mcpApi(request: WebTriggerRequestShape, context: unknown):
         // Loading reads the pairing again: the token was accepted for one workspace, not for a new one.
         if (deps.value.workspaceUuid !== pairedWith) return err(NOT_PAIRED);
         return toolRunner(deps.value)(principal, name, args);
+      },
+      // The token itself was checked against the pairing; capsules need nothing more of it.
+      async runCapsule(principal, name, args) {
+        return capsuleToolRunner(await loadCapsuleDeps())(tokenCapsuleAccess(principal), name, args);
       },
       log: (line) => console.log(line),
     },
