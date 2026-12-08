@@ -6,10 +6,19 @@
  * off restores the records it describes (the users it is about become ordinary active users), which
  * is what lets Reprobase rule a data fact in or out like any setting.
  *
- * Bug 1 lives in `legacyChainApprovers`: see the comment there.
+ * Bug 1 lives in `legacyChainApprovers`, bug 2 in `entityScopeV2`: see the comments there.
  */
 import type { CustomerState, JsonValue } from '@ripple/capsule';
-import { LEGACY_APPROVAL_CHAIN, MANUALLY_DEACTIVATED_APPROVER, SCIM_DEPROVISIONED_APPROVER, SSO_ENFORCED, SSO_IDP } from './catalog.ts';
+import {
+  AUDITOR_ROLE,
+  BULK_EXPORT_V2,
+  ENTITY_COUNT,
+  LEGACY_APPROVAL_CHAIN,
+  MANUALLY_DEACTIVATED_APPROVER,
+  SCIM_DEPROVISIONED_APPROVER,
+  SSO_ENFORCED,
+  SSO_IDP,
+} from './catalog.ts';
 import { recordsSchema, type ChainRecord, type EntityRecord, type InvoiceRecord, type UserRecord } from './records.ts';
 
 export const BUILDS = ['1.4', '1.5'] as const;
@@ -21,6 +30,9 @@ export class LedgerlyError extends Error {
   constructor(code: string, message: string) {
     super(message);
     this.name = code;
+    // Start the stack at the function that raised the error, not at this constructor, so the
+    // failure signature's top frame names the code that failed.
+    Error.captureStackTrace(this, LedgerlyError);
   }
 }
 
@@ -32,6 +44,13 @@ interface Config {
   readonly approvalReminders: boolean;
   readonly reminderCadenceDays: number;
   readonly escalationHours: number;
+  readonly bulkExportV2: boolean;
+  readonly exportRequiresAdmin: boolean;
+}
+
+export interface ExportResult {
+  readonly actorId: string;
+  readonly invoiceIds: readonly string[];
 }
 
 export interface Tenant {
@@ -45,6 +64,7 @@ export interface Tenant {
   /** Ledgerly's own user table: nobody is ever deleted from it, only deactivated. */
   readonly localDirectory: ReadonlyMap<string, UserRecord>;
   readonly events: string[];
+  readonly exports: ExportResult[];
 }
 
 function reader(state: CustomerState) {
@@ -72,6 +92,8 @@ export function materialize(state: CustomerState): Tenant {
     approvalReminders: read.bool('flag:approval_reminders'),
     reminderCadenceDays: read.num('setting:reminder_cadence_days', 2),
     escalationHours: read.num('setting:approval_escalation_hours', 48),
+    bulkExportV2: read.bool(BULK_EXPORT_V2),
+    exportRequiresAdmin: read.bool('permission:export_requires_admin'),
   };
   if (config.ssoEnforced && read.str(SSO_IDP, 'none') === 'none') {
     throw new LedgerlyError('ConfigError', 'SSO is enforced but no identity provider is connected');
@@ -81,20 +103,28 @@ export function materialize(state: CustomerState): Tenant {
   const members = new Set(records.approval_chains.flatMap((chain) => chain.approvers));
   const keepScim = read.bool(SCIM_DEPROVISIONED_APPROVER);
   const keepManual = read.bool(MANUALLY_DEACTIVATED_APPROVER);
+  // A role that is not in use does not exist: its holders are ordinary clerks.
+  const rolesInUse = { auditor: read.bool(AUDITOR_ROLE), controller: read.bool('role:controller') };
   const users = records.users.map((user): UserRecord => {
     const neutralised = members.has(user.id) && ((user.deprovisionedBy === 'scim' && !keepScim) || (user.deprovisionedBy === 'manual' && !keepManual));
-    return neutralised ? { ...user, status: 'active', deprovisionedBy: null } : user;
+    const restored: UserRecord = neutralised ? { ...user, status: 'active', deprovisionedBy: null } : user;
+    const dropped = (restored.role === 'auditor' && !rolesInUse.auditor) || (restored.role === 'controller' && !rolesInUse.controller);
+    return dropped ? { ...restored, role: 'clerk' } : restored;
   });
+  // Fewer entities than the records hold: the tenant has only the first ones, and their invoices.
+  const entities = records.entities.slice(0, Math.max(1, read.num(ENTITY_COUNT, records.entities.length)));
+  const entityIds = new Set(entities.map((entity) => entity.id));
 
   return {
     config,
     users,
     chains: records.approval_chains,
-    invoices: records.invoices,
-    entities: records.entities,
+    invoices: records.invoices.filter((invoice) => entityIds.has(invoice.entityId)),
+    entities,
     ssoDirectory: new Map(users.filter((user) => user.deprovisionedBy !== 'scim').map((user) => [user.id, user])),
     localDirectory: new Map(users.map((user) => [user.id, user])),
     events: [],
+    exports: [],
   };
 }
 
@@ -176,4 +206,51 @@ export function approveInvoice(tenant: Tenant, build: Build, invoiceId: string, 
     tenant.events.push(`escalation_scheduled:${invoice.id}:${tenant.config.escalationHours}h`);
   }
   return invoice;
+}
+
+const MAY_EXPORT: ReadonlySet<UserRecord['role']> = new Set(['admin', 'controller', 'auditor']);
+
+/** Export scope before bulk export v2: admins and controllers see every entity, others their own. */
+function entityScopeV1(tenant: Tenant, actor: UserRecord): string[] {
+  if (actor.role === 'admin' || actor.role === 'controller') return tenant.entities.map((entity) => entity.id);
+  return [actor.entityId];
+}
+
+/**
+ * Export scope in bulk export v2.
+ *
+ * Bug 2: v2 introduced `entityIds` for controllers who work across entities, and treats a user
+ * without it as unrestricted, a fallback meant for admins. Auditors only ever have `entityId`, so
+ * an auditor's export includes every entity's invoices. With one entity that is harmless, and
+ * without the auditor role nobody below admin can export. Build 1.5 falls back to the home entity.
+ */
+function entityScopeV2(tenant: Tenant, actor: UserRecord, build: Build): string[] {
+  const everything = tenant.entities.map((entity) => entity.id);
+  if (actor.role === 'admin') return everything;
+  if (build === '1.4') return actor.entityIds ?? everything;
+  return actor.entityIds ?? [actor.entityId];
+}
+
+export function exportInvoices(tenant: Tenant, build: Build, actorId: string): ExportResult {
+  const actor = authenticate(tenant, actorId);
+  if (!MAY_EXPORT.has(actor.role) || (tenant.config.exportRequiresAdmin && actor.role !== 'admin')) {
+    throw new LedgerlyError('NotPermitted', `User ${actor.id} may not export invoices`);
+  }
+  const scope = new Set(tenant.config.bulkExportV2 ? entityScopeV2(tenant, actor, build) : entityScopeV1(tenant, actor));
+  const result: ExportResult = { actorId: actor.id, invoiceIds: tenant.invoices.filter((invoice) => scope.has(invoice.entityId)).map((invoice) => invoice.id) };
+  tenant.exports.push(result);
+  tenant.events.push(`exported:${actor.id}:${result.invoiceIds.length}`);
+  return result;
+}
+
+/** Scenario check: the actor's last export holds only invoices of entities they may see. */
+export function expectExportWithinEntity(tenant: Tenant, actorId: string): void {
+  const actor = tenant.localDirectory.get(actorId);
+  const last = [...tenant.exports].reverse().find((result) => result.actorId === actorId);
+  if (actor === undefined || last === undefined) throw new LedgerlyError('ExpectationFailed', `No export by ${actorId}`);
+  const allowed = new Set(actor.role === 'admin' ? tenant.entities.map((entity) => entity.id) : (actor.entityIds ?? entityScopeV1(tenant, actor)));
+  const leaked = last.invoiceIds.filter((id) => !allowed.has(tenant.invoices.find((invoice) => invoice.id === id)?.entityId ?? ''));
+  if (leaked.length > 0) {
+    throw new LedgerlyError('ExpectationFailed', `Export for ${actorId} contains ${leaked.length} invoices from another legal entity`);
+  }
 }

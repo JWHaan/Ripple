@@ -5,12 +5,14 @@
  *   runScenario  one scenario against one state on one build, as an Outcome
  *
  * Scenario vocabulary:
- *   approve_invoice        { invoice, actor }
- *   expect_invoice_status  { invoice, status }
+ *   approve_invoice              { invoice, actor }
+ *   expect_invoice_status        { invoice, status }
+ *   export_invoices              { actor }
+ *   expect_export_within_entity  { actor }
  */
 import { failureFromError, type Condition, type CustomerState, type JsonValue, type Outcome, type Scenario, type ScenarioStep, type StateAdapter } from '@ripple/capsule';
 import { CATALOG } from './catalog.ts';
-import { approveInvoice, BUILDS, isBuild, LedgerlyError, materialize, type Build, type Tenant } from './ledgerly.ts';
+import { approveInvoice, BUILDS, expectExportWithinEntity, exportInvoices, isBuild, LedgerlyError, materialize, type Build, type Tenant } from './ledgerly.ts';
 import { deriveFacts, toJsonRecords, type LedgerlyRecords } from './records.ts';
 
 /** A tenant as Ledgerly stores it: raw, with real-looking personal data and secrets. */
@@ -52,6 +54,12 @@ function runStep(tenant: Tenant, build: Build, step: ScenarioStep): void {
       }
       return;
     }
+    case 'export_invoices':
+      exportInvoices(tenant, build, text(step, 'actor'));
+      return;
+    case 'expect_export_within_entity':
+      expectExportWithinEntity(tenant, text(step, 'actor'));
+      return;
     default:
       throw new LedgerlyError('BadScenario', `Unknown step ${step.op}`);
   }

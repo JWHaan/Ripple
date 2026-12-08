@@ -86,8 +86,14 @@ export interface StateAdapter {
 const MAX_CONDITIONS = 2000;
 const MAX_LABEL_CHARS = 200;
 
+// -0 becomes 0, because JSON cannot carry it: a decoded state must survive JSON unchanged.
+const jsonNumber = z
+  .number()
+  .refine(Number.isFinite)
+  .transform((value) => (value === 0 ? 0 : value));
+
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
-  z.union([z.string(), z.number().refine(Number.isFinite), z.boolean(), z.null(), z.array(jsonValue), z.record(z.string(), jsonValue)]),
+  z.union([z.string(), jsonNumber, z.boolean(), z.null(), z.array(jsonValue), z.record(z.string(), jsonValue)]),
 );
 
 const conditionId = z.string().transform((raw, ctx): ConditionId => {

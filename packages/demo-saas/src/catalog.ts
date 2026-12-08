@@ -39,6 +39,12 @@ export const MANUALLY_DEACTIVATED_APPROVER = 'data:approval_chain.has_manually_d
 export const SSO_IDP = 'integration:sso_idp';
 export const SCIM = 'integration:scim';
 
+/** Bug 2 (security): an auditor's export includes another legal entity's invoices with bulk export v2. */
+export const BULK_EXPORT_V2 = 'flag:bulk_export_v2';
+export const AUDITOR_ROLE = 'role:auditor';
+export const ENTITY_COUNT = 'data:entities.count';
+export const EXPORT_REQUIRES_ADMIN = 'permission:export_requires_admin';
+
 export const CATALOG: readonly ConditionDef[] = [
   // Approvals
   flag('legacy_approval_chain', 'approvals', 'Legacy approval chain'),
@@ -119,4 +125,4 @@ export const CATALOG: readonly ConditionDef[] = [
 export const CATALOG_BY_ID: ReadonlyMap<string, ConditionDef> = new Map(CATALOG.map((def) => [def.id, def]));
 
 /** Conditions derived from records: a generator sets them by shaping the records, not directly. */
-export const DERIVED = new Set([SCIM_DEPROVISIONED_APPROVER, MANUALLY_DEACTIVATED_APPROVER, 'data:invoices.has_credit_notes', 'data:entities.count']);
+export const DERIVED = new Set([SCIM_DEPROVISIONED_APPROVER, MANUALLY_DEACTIVATED_APPROVER, 'data:invoices.has_credit_notes', ENTITY_COUNT]);

@@ -16,7 +16,10 @@ export const userRecord = z
     status: z.enum(['active', 'deactivated']),
     /** How a deactivated user was removed: by the identity provider over SCIM, or by a Ledgerly admin. */
     deprovisionedBy: z.enum(['scim', 'manual']).nullable(),
+    /** Home legal entity. */
     entityId: z.string(),
+    /** Set only for people who work across entities (controllers since bulk export v2). */
+    entityIds: z.array(z.string()).optional(),
   })
   .strict();
 
@@ -59,8 +62,10 @@ export const recordsSchema = z
   })
   .strict();
 
-/** Every record field that holds personal data, by collection. redact.ts replaces these. */
-export const PII_FIELDS: { readonly [collection: string]: readonly string[] } = { users: ['name', 'email'] };
+/** Sensitive record fields, by collection, for the capsule redaction policy. */
+export const RECORD_FIELDS: { readonly [collection: string]: { readonly [field: string]: 'secret' | 'pii' } } = {
+  users: { name: 'pii', email: 'pii' },
+};
 
 function chainMembers(records: LedgerlyRecords): Set<string> {
   return new Set(records.approval_chains.flatMap((chain) => chain.approvers));
@@ -78,5 +83,7 @@ export function deriveFacts(records: LedgerlyRecords): ReadonlyMap<string, JsonV
 }
 
 export function toJsonRecords(records: LedgerlyRecords): { readonly [collection: string]: readonly JsonValue[] } {
-  return { users: records.users, approval_chains: records.approval_chains, invoices: records.invoices, entities: records.entities };
+  // An optional field is left out rather than sent as undefined, which JSON cannot carry.
+  const users = records.users.map(({ entityIds, ...user }) => (entityIds === undefined ? user : { ...user, entityIds }));
+  return { users, approval_chains: records.approval_chains, invoices: records.invoices, entities: records.entities };
 }

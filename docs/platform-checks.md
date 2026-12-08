@@ -70,8 +70,11 @@ npm run verify
   shrinks from 31–45 differences to its 3 planted conditions in about 62 probes and 4–15 ms per
   shrink (`packages/demo-saas/src/bug1.test.ts`, 20 distractor setups, asserts under 2 s). That leaves
   most of the 10 s budget for capture, redaction, proof and storage.
+- The whole capsule (redact, confirm, shrink, prove with a 3-run flake check, exposure over the 200
+  redacted tenants) takes 20–45 ms in Node for bugs 1 and 2 (2026-12-10), and a capsule is about
+  12 KB of JSON, well under the Forge KVS value limit.
 - Still open: one real run inside a queue consumer in the development environment, once the Brain
-  consumer exists (10–12 Dec).
+  consumer exists.
 - Budget already available: Brain's `analysis-worker-fn` is declared with `timeoutSeconds: 300`
   (`apps/brain/manifest.yml`). A new capsule consumer can use the same value.
 

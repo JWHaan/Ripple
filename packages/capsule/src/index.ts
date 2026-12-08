@@ -3,3 +3,7 @@ export * from './ddmin.ts';
 export * from './diff.ts';
 export * from './signature.ts';
 export * from './shrink.ts';
+export * from './redact.ts';
+export * from './prove.ts';
+export * from './exposure.ts';
+export * from './capsule.ts';

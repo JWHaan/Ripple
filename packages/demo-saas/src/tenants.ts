@@ -9,8 +9,12 @@
 import type { JsonValue, Scenario } from '@ripple/capsule';
 import type { RawTenant } from './adapter.ts';
 import {
+  AUDITOR_ROLE,
+  BULK_EXPORT_V2,
   CATALOG,
   CATALOG_BY_ID,
+  ENTITY_COUNT,
+  EXPORT_REQUIRES_ADMIN,
   LEGACY_APPROVAL_CHAIN,
   MANUALLY_DEACTIVATED_APPROVER,
   SCIM,
@@ -92,7 +96,10 @@ function buildRecords(seed: number, company: string, shape: Shape): LedgerlyReco
   users.push(user('u_6', 'clerk'), user('u_7', 'clerk'), user('u_8', 'clerk'));
   // Near miss: someone deprovisioned over SCIM who is in no approval chain.
   if (random.chance(0.5)) users.push(user('u_12', 'clerk', 'deactivated', 'scim'));
-  if (shape.controller) users.push(user('u_9', 'controller'));
+  if (shape.controller) {
+    const controller = user('u_9', 'controller');
+    users.push(entities.length > 1 ? { ...controller, entityIds: entities.map((entity) => entity.id) } : controller);
+  }
   if (shape.auditor) users.push(user('u_10', 'auditor'));
   if (shape.manuallyDeactivatedApprover) {
     users.push(user('u_11', 'approver', 'deactivated', 'manual'));
@@ -144,23 +151,108 @@ function tenant(id: string, company: string, plan: RawTenant['plan'], profile: R
   return { id, name: company, plan, profile, records: buildRecords(recordSeed, company, shapeOf(profile)) };
 }
 
-const BUG1_CONDITIONS = [SSO_ENFORCED, LEGACY_APPROVAL_CHAIN, SCIM_DEPROVISIONED_APPROVER] as const;
+export type BugId = 'bug1' | 'bug2';
 
-function setBug1(profile: Map<string, JsonValue>, on: boolean): void {
-  profile.set(SSO_IDP, profile.get(SSO_IDP) === 'none' ? 'okta' : (profile.get(SSO_IDP) ?? 'okta'));
-  profile.set(SCIM, profile.get(SCIM) === 'off' ? 'okta' : (profile.get(SCIM) ?? 'okta'));
-  for (const id of BUG1_CONDITIONS) profile.set(id, on);
+interface BugDef {
+  readonly bug: BugId;
+  readonly title: string;
+  readonly scenario: Scenario;
+  /** What the failing tenant has, and the healthy value the baseline has instead. */
+  readonly planted: ReadonlyMap<string, { readonly failing: JsonValue; readonly healthy: JsonValue }>;
+  /** Held equal on both sides of an escalation, so the bug can show at all. */
+  readonly fixed: ReadonlyMap<string, JsonValue>;
+  readonly plans: readonly RawTenant['plan'][];
+  readonly exposure: number;
 }
 
-/** The whole seeded population. Exactly BUG1_EXPOSURE of them share bug 1's conditions. */
+export const BUG1_SCENARIO: Scenario = {
+  id: 'approve-large-invoice',
+  title: 'First approver signs off a large invoice',
+  steps: [{ op: 'approve_invoice', args: { invoice: 'inv_1042', actor: 'u_2' } }],
+};
+
+export const BUG2_SCENARIO: Scenario = {
+  id: 'auditor-export',
+  title: 'Auditor exports the invoices of their legal entity',
+  steps: [
+    { op: 'export_invoices', args: { actor: 'u_10' } },
+    { op: 'expect_export_within_entity', args: { actor: 'u_10' } },
+  ],
+};
+
+/** Tenants in the seeded population that share bug 2's conditions. */
+export const BUG2_EXPOSURE = 6;
+
+const IDENTITY_FIXED = new Map<string, JsonValue>([
+  [SSO_IDP, 'okta'],
+  [SCIM, 'okta'],
+]);
+
+export const BUGS: ReadonlyMap<BugId, BugDef> = new Map<BugId, BugDef>([
+  [
+    'bug1',
+    {
+      bug: 'bug1',
+      title: 'Approving a large invoice fails for one enterprise customer',
+      scenario: BUG1_SCENARIO,
+      planted: new Map([
+        [SSO_ENFORCED, { failing: true, healthy: false }],
+        [LEGACY_APPROVAL_CHAIN, { failing: true, healthy: false }],
+        [SCIM_DEPROVISIONED_APPROVER, { failing: true, healthy: false }],
+      ]),
+      fixed: IDENTITY_FIXED,
+      plans: ['enterprise'],
+      exposure: BUG1_EXPOSURE,
+    },
+  ],
+  [
+    'bug2',
+    {
+      bug: 'bug2',
+      title: "An auditor's export includes another legal entity's invoices",
+      scenario: BUG2_SCENARIO,
+      // The auditor is the scenario's actor, so both sides have the role: a baseline without it
+      // cannot run the scenario at all, and Reprobase rightly refuses that as `baseline_fails`.
+      planted: new Map([
+        [BULK_EXPORT_V2, { failing: true, healthy: false }],
+        [ENTITY_COUNT, { failing: 2, healthy: 1 }],
+      ]),
+      fixed: new Map<string, JsonValue>([...IDENTITY_FIXED, [EXPORT_REQUIRES_ADMIN, false], [AUDITOR_ROLE, true]]),
+      plans: ['growth', 'enterprise'],
+      exposure: BUG2_EXPOSURE,
+    },
+  ],
+]);
+
+function bugDef(bug: BugId): BugDef {
+  const def = BUGS.get(bug);
+  if (def === undefined) throw new Error(`unknown bug ${bug}`);
+  return def;
+}
+
+function hasBug(profile: ReadonlyMap<string, JsonValue>, def: BugDef): boolean {
+  return [...def.planted].every(([id, values]) =>
+    id === ENTITY_COUNT ? Number(profile.get(id)) >= Number(values.failing) : profile.get(id) === values.failing,
+  );
+}
+
+function plant(profile: Map<string, JsonValue>, def: BugDef, side: 'failing' | 'healthy'): void {
+  for (const [id, value] of def.fixed) profile.set(id, value);
+  for (const [id, values] of def.planted) profile.set(id, values[side]);
+}
+
+/** The whole seeded population. Exactly `exposure` tenants share each bug's conditions. */
 export function generatePopulation(seed = POPULATION_SEED, size = POPULATION_SIZE): RawTenant[] {
   const random = seeded(seed);
   const plans = Array.from({ length: size }, (): RawTenant['plan'] => {
     const roll = random.next();
     return roll < 0.3 ? 'starter' : roll < 0.55 ? 'growth' : 'enterprise';
   });
-  const enterprise = plans.flatMap((plan, index) => (plan === 'enterprise' ? [index] : []));
-  const exposed = new Set(random.sample(enterprise, Math.min(BUG1_EXPOSURE, enterprise.length)));
+  const exposed = new Map<BugId, Set<number>>();
+  for (const def of BUGS.values()) {
+    const eligible = plans.flatMap((plan, index) => (def.plans.includes(plan) ? [index] : []));
+    exposed.set(def.bug, new Set(random.sample(eligible, Math.min(def.exposure, eligible.length))));
+  }
 
   return plans.map((plan, index) => {
     const tenantRandom = seeded(seed * 7919 + index);
@@ -175,15 +267,23 @@ export function generatePopulation(seed = POPULATION_SEED, size = POPULATION_SIZ
       profile.set(SSO_IDP, 'none');
       profile.set(SCIM, 'off');
     }
-    if (exposed.has(index)) setBug1(profile, true);
-    else if (BUG1_CONDITIONS.every((id) => profile.get(id) === true)) profile.set(LEGACY_APPROVAL_CHAIN, false);
+    for (const def of BUGS.values()) {
+      if (exposed.get(def.bug)?.has(index)) plant(profile, def, 'failing');
+    }
+    // Anyone else who happens to have every condition of a bug loses one of them, so each count is exact.
+    for (const def of BUGS.values()) {
+      if (!exposed.get(def.bug)?.has(index) && hasBug(profile, def)) {
+        const [first] = def.planted;
+        if (first !== undefined) profile.set(first[0], first[1].healthy);
+      }
+    }
     const company = `${COMPANIES[index % COMPANIES.length] ?? 'Ledgerly Customer'}${index >= COMPANIES.length ? ` ${Math.floor(index / COMPANIES.length) + 1}` : ''}`;
     return tenant(`t_${String(index + 1).padStart(3, '0')}`, company, plan, profile, seed * 104729 + index);
   });
 }
 
 export interface Escalation {
-  readonly bug: 'bug1';
+  readonly bug: BugId;
   readonly title: string;
   readonly failing: RawTenant;
   readonly baseline: RawTenant;
@@ -193,37 +293,33 @@ export interface Escalation {
   readonly planted: readonly string[];
 }
 
-export const BUG1_SCENARIO: Scenario = {
-  id: 'approve-large-invoice',
-  title: 'First approver signs off a large invoice',
-  steps: [{ op: 'approve_invoice', args: { invoice: 'inv_1042', actor: 'u_2' } }],
-};
-
-/** Bug 1 with a fresh set of distractors for each seed. */
-export function bug1Escalation(seed: number): Escalation {
-  const random = seeded(seed);
+/** One escalation of a bug, with a fresh set of 25 to 45 distractors for each seed. */
+export function escalation(bug: BugId, seed: number): Escalation {
+  const def = bugDef(bug);
+  const random = seeded(seed * 2 + (bug === 'bug1' ? 0 : 1));
   const company = random.pick(COMPANIES);
-  const harmless = CATALOG.filter((def) => !(BUG1_CONDITIONS as readonly string[]).includes(def.id) && def.id !== SSO_IDP && def.id !== SCIM);
+  const harmless = CATALOG.filter((condition) => !def.planted.has(condition.id) && !def.fixed.has(condition.id));
+  const plan = random.pick(def.plans);
 
   const baselineProfile = randomProfile(random, harmless);
-  baselineProfile.set(SSO_IDP, 'okta');
-  baselineProfile.set(SCIM, 'okta');
-  setBug1(baselineProfile, false);
-
+  plant(baselineProfile, def, 'healthy');
   const failingProfile = new Map(baselineProfile);
-  for (const def of random.sample(harmless, random.int(25, 45))) {
-    failingProfile.set(def.id, otherValue(random, def, baselineProfile.get(def.id) ?? def.values[0] ?? null));
+  for (const condition of random.sample(harmless, random.int(25, 45))) {
+    failingProfile.set(condition.id, otherValue(random, condition, baselineProfile.get(condition.id) ?? condition.values[0] ?? null));
   }
-  setBug1(failingProfile, true);
+  plant(failingProfile, def, 'failing');
 
   const recordSeed = seed * 31 + 7;
   return {
-    bug: 'bug1',
-    title: 'Approving a large invoice fails for one enterprise customer',
-    failing: tenant(`t_esc_${seed}_a`, company, 'enterprise', failingProfile, recordSeed),
-    baseline: tenant(`t_esc_${seed}_b`, `${company} (healthy)`, 'enterprise', baselineProfile, recordSeed),
-    scenario: BUG1_SCENARIO,
+    bug,
+    title: def.title,
+    failing: tenant(`t_esc_${bug}_${seed}_a`, company, plan, failingProfile, recordSeed),
+    baseline: tenant(`t_esc_${bug}_${seed}_b`, `${company} (healthy)`, plan, baselineProfile, recordSeed),
+    scenario: def.scenario,
     build: '1.4',
-    planted: [...BUG1_CONDITIONS].sort(),
+    planted: [...def.planted.keys()].sort(),
   };
 }
+
+export const bug1Escalation = (seed: number): Escalation => escalation('bug1', seed);
+export const bug2Escalation = (seed: number): Escalation => escalation('bug2', seed);

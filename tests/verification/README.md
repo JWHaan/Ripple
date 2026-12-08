@@ -1,6 +1,6 @@
 # Verification battery
 
-Adversarial tests of Ripple's invariants, in four tiers. Vitest, against both real apps; only Bitbucket,
+Adversarial tests of Ripple's invariants, in five tiers. Tier 5 covers Reprobase capsules (minimisation, proof, tamper evidence, redaction) against the real capsule package and Ledgerly. Vitest, against both real apps; only Bitbucket,
 Jira, the Teamwork Graph, the model and storage are stand-ins. Rebase and rogue-byte tests use real
 `git`. The race tests run the real Forge KVS adapter under a seeded scheduler (300 interleavings).
 
