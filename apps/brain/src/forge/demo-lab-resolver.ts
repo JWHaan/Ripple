@@ -1,0 +1,93 @@
+/**
+ * `@forge/resolver` adapter for the Reprobase Demo Lab global page. The viewer comes only from the
+ * Forge invocation context. Builder state is decoded and normalised on every call.
+ */
+import ResolverExport from '@forge/resolver';
+import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripple/contracts';
+import { BUILDER_MAX_SEED } from '@ripple/demo-saas';
+import { randomInt } from 'node:crypto';
+import { z } from 'zod';
+import { builderView, fileBug, labView, resetDemo, runScenario, seedDemo, surprise, type DemoLabDeps } from '../demo-lab.ts';
+import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
+import { loadCapsuleDeps } from './capsule-store.ts';
+import { demoJira } from './demo-jira.ts';
+import { demoLabStore } from './demo-lab-store.ts';
+
+type ResolverClass = typeof ResolverExport;
+/** See admin-resolver.ts: `@forge/resolver` is CommonJS and needs the `.default` unwrap under ESM. */
+const Resolver: ResolverClass = (ResolverExport as unknown as { readonly default?: ResolverClass }).default ?? ResolverExport;
+
+const invocation = z.object({ accountId: z.string() });
+
+function viewerOf(context: unknown): AccountId | null {
+  const decoded = decodeValue(invocation, context);
+  return decoded.ok ? parseAccountId(decoded.value.accountId) : null;
+}
+
+const bug = z.enum(['bug1', 'bug2']);
+const builderState = z.object({
+  bug,
+  seed: z.number().int().min(1).max(BUILDER_MAX_SEED),
+  overrides: z.record(z.string().max(120), z.number().int().min(0).max(50)).refine((record) => Object.keys(record).length <= 100, 'too many overrides'),
+});
+const projectKey = z.string().min(1).max(20);
+const build = z.string().min(1).max(40);
+
+const NOT_SIGNED_IN = 'Reprobase could not identify you in this Jira session.';
+const unavailable = (message: string): DemoLabView => ({ status: 'UNAVAILABLE', message });
+const failed = (message: string): DemoLabResult => ({ ok: false, message, view: unavailable(message) });
+
+function deps(): DemoLabDeps {
+  return { capsules: loadCapsuleDeps(), lab: demoLabStore, jira: demoJira, random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
+}
+
+async function act(context: unknown, name: string, run: (viewer: AccountId) => Promise<DemoLabResult>): Promise<DemoLabResult> {
+  const viewer = viewerOf(context);
+  if (viewer === null) return failed(NOT_SIGNED_IN);
+  try {
+    const result = await run(viewer);
+    console.log(`demo lab ${name}: ${result.message}`);
+    return result;
+  } catch (cause) {
+    console.error(`demo lab ${name} failed`, errorMessage(cause));
+    return failed('Reprobase hit an internal error.');
+  }
+}
+
+const resolver = new Resolver()
+  .define<unknown, DemoLabResolverApi['getLab']['result']>('getLab', async ({ context }) => {
+    if (viewerOf(context) === null) return unavailable(NOT_SIGNED_IN);
+    try {
+      return await labView(deps());
+    } catch (cause) {
+      console.error('demo lab getLab failed', errorMessage(cause));
+      return unavailable('Reprobase hit an internal error loading the Demo Lab.');
+    }
+  })
+  .define<unknown, DemoLabResolverApi['seed']['result']>('seed', async ({ context, payload }) =>
+    act(context, 'seed', async (viewer) => {
+      const decoded = decodeValue(z.object({ projectKey }), payload);
+      return decoded.ok ? seedDemo(deps(), decoded.value.projectKey, viewer) : failed('Pick a project.');
+    }),
+  )
+  .define<unknown, DemoLabResolverApi['reset']['result']>('reset', async ({ context }) => act(context, 'reset', async () => resetDemo(deps())))
+  .define<unknown, DemoLabResolverApi['builder']['result']>('builder', async ({ context, payload }) => {
+    const decoded = decodeValue(z.object({ state: builderState }), payload);
+    return viewerOf(context) === null || !decoded.ok ? null : builderView(decoded.value.state);
+  })
+  .define<unknown, DemoLabResolverApi['surprise']['result']>('surprise', async ({ context, payload }) => {
+    const decoded = decodeValue(z.object({ bug }), payload);
+    return viewerOf(context) === null || !decoded.ok ? null : surprise(deps(), decoded.value.bug);
+  })
+  .define<unknown, DemoLabResolverApi['runScenario']['result']>('runScenario', async ({ context, payload }) => {
+    const decoded = decodeValue(z.object({ state: builderState, build }), payload);
+    return viewerOf(context) === null || !decoded.ok ? null : runScenario(decoded.value.state, decoded.value.build);
+  })
+  .define<unknown, DemoLabResolverApi['fileBug']['result']>('fileBug', async ({ context, payload }) =>
+    act(context, 'fileBug', async (viewer) => {
+      const decoded = decodeValue(z.object({ state: builderState, projectKey }), payload);
+      return decoded.ok ? fileBug(deps(), decoded.value.state, decoded.value.projectKey, viewer) : failed('Unreadable builder state.');
+    }),
+  );
+
+export const demoLabResolver = resolver.getDefinitions();

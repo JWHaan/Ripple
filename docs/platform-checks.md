@@ -127,3 +127,11 @@ npm run verify
     `dist/capsule`. VERIFY that Forge accepts an SVG resource icon for `jira:issuePanel`.
   - Deviation: the issue's tenant link is stored in KVS (`capsule:link:{issueKey}`), not as an issue
     property. Brain owns the record, and linking needs no Jira write.
+- **Update, 8 Dec (Demo Lab landed):** `jira:globalPage` `reprobase-demo-lab` plus one resolver
+  function, again with no new scope. Its Jira calls (list projects with `action=create`, read issue
+  types, create issue) run `asUser`, so they need the viewer's consent to the app's existing
+  `read:jira-work` and `write:jira-work` scopes. VERIFY on the dev deploy:
+  - that `jira:globalPage` accepts `icon: resource:demo-lab-ui;icon.svg`;
+  - whether a judge sees the "Allow access" prompt the first time `asUser` runs;
+  - that `/rest/api/3/issue/createmeta/{key}/issuetypes` answers with `issueTypes` (the adapter also
+    accepts `values`).

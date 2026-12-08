@@ -1,0 +1,65 @@
+@import '../theme.css';
+
+/* Demo Lab additions: the how-to box, the builder's condition grid. */
+.page {
+  max-width: 960px;
+}
+
+.howto {
+  border-color: var(--accent);
+}
+
+.howto ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+fieldset {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+legend {
+  font-weight: 650;
+  padding: 0 4px;
+}
+
+.condition {
+  display: grid;
+  gap: 2px;
+}
+
+.condition label {
+  font-weight: 500;
+  font-size: 13px;
+}
+
+/* A changed setting gets a coloured edge, not just a colour, so it shows without colour vision too. */
+.condition.changed {
+  border-left: 3px solid var(--accent);
+  padding-left: 8px;
+}

@@ -64,6 +64,7 @@ const pages = {
     { name: 'admin', dir: 'apps/brain/src/ui/admin' },
     { name: 'consent', dir: 'apps/brain/src/ui/consent' },
     { name: 'capsule', dir: 'apps/brain/src/ui/capsule' },
+    { name: 'demo-lab', dir: 'apps/brain/src/ui/demo-lab' },
   ],
 }[app];
 for (const page of pages) {

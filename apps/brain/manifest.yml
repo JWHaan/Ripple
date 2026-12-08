@@ -211,6 +211,16 @@ modules:
       resolver:
         function: capsule-resolver-fn
 
+  # Reprobase Demo Lab (src/ui/demo-lab), built into dist/demo-lab: seed demo issues, the Tenant
+  # Builder, Surprise me and reset. Jira calls run as the viewer, so Jira's own permissions apply.
+  jira:globalPage:
+    - key: reprobase-demo-lab
+      title: Reprobase Demo Lab
+      icon: resource:demo-lab-ui;icon.svg
+      resource: demo-lab-ui
+      resolver:
+        function: demo-lab-resolver-fn
+
   # Risk override approval: a Jira status change on a ticket filed by /v1/accept-risk releases
   # the gate when a designated risk officer makes it. Everything else is ignored, and refusals
   # are audited by the handler.
@@ -249,6 +259,8 @@ modules:
       handler: index.consentResolver
     - key: capsule-resolver-fn
       handler: index.capsuleResolver
+    - key: demo-lab-resolver-fn
+      handler: index.demoLabResolver
     - key: capsule-worker-fn
       handler: index.runCapsule
       timeoutSeconds: 300
@@ -271,6 +283,8 @@ resources:
     path: dist/consent
   - key: capsule-ui
     path: dist/capsule
+  - key: demo-lab-ui
+    path: dist/demo-lab
 
 permissions:
   # Map form (instead of a list) because Teamwork Graph can only be called as a user:

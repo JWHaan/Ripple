@@ -68,6 +68,8 @@ export interface CapsuleStore {
   putJob(job: CapsuleJob): Promise<void>;
   getCapsule(issueKey: JiraIssueKey): Promise<Capsule | null>;
   putCapsule(issueKey: JiraIssueKey, capsule: Capsule): Promise<void>;
+  /** Demo Lab reset: the issue goes back to ready. The link stays. */
+  clearRun(issueKey: JiraIssueKey): Promise<void>;
 }
 
 export interface CapsuleQueue {
@@ -87,8 +89,8 @@ export interface CapsuleCase {
 export interface CapsuleSource {
   readonly adapter: StateAdapter;
   readonly recordFields: RedactionPolicy['recordFields'];
-  tenants(): readonly CapsuleTenantOption[];
-  load(tenantId: string): CapsuleCase | null;
+  tenants(): Promise<readonly CapsuleTenantOption[]>;
+  load(tenantId: string): Promise<CapsuleCase | null>;
 }
 
 export interface CapsuleDeps {
@@ -102,8 +104,8 @@ export interface CapsuleDeps {
 
 const NO_ISSUE = 'Open this panel from a Jira issue.';
 
-function linkView(deps: CapsuleDeps, link: CapsuleLink): CapsuleLinkView {
-  const option = deps.source.tenants().find((tenant) => tenant.id === link.tenantId);
+async function linkView(deps: CapsuleDeps, link: CapsuleLink): Promise<CapsuleLinkView> {
+  const option = (await deps.source.tenants()).find((tenant) => tenant.id === link.tenantId);
   return { tenantId: link.tenantId, tenantLabel: option?.label ?? link.tenantId, summary: option?.summary ?? '' };
 }
 
@@ -184,9 +186,9 @@ export function capsuleSummary(capsule: Capsule, builds: readonly string[]): Cap
 export async function panelView(deps: CapsuleDeps, issueKey: JiraIssueKey | null): Promise<CapsulePanelView> {
   if (issueKey === null) return { status: 'UNAVAILABLE', message: NO_ISSUE };
   const [link, job, capsule] = await Promise.all([deps.store.getLink(issueKey), deps.store.getJob(issueKey), deps.store.getCapsule(issueKey)]);
-  if (link === null) return { status: 'UNLINKED', tenants: deps.source.tenants() };
+  if (link === null) return { status: 'UNLINKED', tenants: await deps.source.tenants() };
   const now = deps.now();
-  const view = linkView(deps, link);
+  const view = await linkView(deps, link);
   if (isLive(job, now)) return { status: 'RUNNING', link: view, phase: job.phase, probes: job.probes, startedAt: job.startedAt };
   if (capsule !== null) return { status: 'CAPSULE', link: view, capsule: capsuleSummary(capsule, deps.source.adapter.builds) };
   return { status: 'READY', link: view, lastFailure: lastFailure(job, now) };
@@ -201,7 +203,7 @@ const noIssue = (): CapsuleResult => ({ ok: false, message: NO_ISSUE, view: { st
 /** A capsule is evidence: once an issue has one, its customer stays fixed. */
 export async function linkTenant(deps: CapsuleDeps, issueKey: JiraIssueKey | null, tenantId: string, viewer: AccountId): Promise<CapsuleResult> {
   if (issueKey === null) return noIssue();
-  if (!deps.source.tenants().some((tenant) => tenant.id === tenantId)) return answer(deps, issueKey, false, 'That customer is not available.');
+  if (!(await deps.source.tenants()).some((tenant) => tenant.id === tenantId)) return answer(deps, issueKey, false, 'That customer is not available.');
   if ((await deps.store.getCapsule(issueKey)) !== null) return answer(deps, issueKey, false, 'This issue already has a capsule; its customer cannot change.');
   if (isLive(await deps.store.getJob(issueKey), deps.now())) return answer(deps, issueKey, false, 'A reproduction is running.');
   await deps.store.putLink({ issueKey, tenantId, linkedBy: viewer, linkedAt: deps.now().toISOString() });
@@ -263,7 +265,7 @@ export async function runCapsuleJob(deps: CapsuleDeps, issueKey: JiraIssueKey, j
     return { kind: 'FAILED', failure, probes };
   };
 
-  const source = deps.source.load(job.tenantId);
+  const source = await deps.source.load(job.tenantId);
   if (source === null) return finish('internal_error', 0);
 
   // Phase writes are awaited in order and only on a change of phase, so they cannot race the final write.

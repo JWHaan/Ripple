@@ -183,3 +183,78 @@ export interface CapsuleResolverApi {
   readonly reproduce: { readonly payload: Record<string, never>; readonly result: CapsuleResult };
   readonly rerun: { readonly payload: { readonly build: string }; readonly result: CapsuleResult };
 }
+
+// --- Reprobase Demo Lab (src/ui/demo-lab) -----------------------------------------------------
+
+export type DemoBug = 'bug1' | 'bug2';
+
+/** The Tenant Builder's state. The page holds it; the resolver checks it on every call. */
+export interface BuilderState {
+  readonly bug: DemoBug;
+  readonly seed: number;
+  /** Condition id -> index into that condition's options. */
+  readonly overrides: Readonly<Record<string, number>>;
+}
+
+export interface BuilderConditionView {
+  readonly id: string;
+  readonly area: string;
+  readonly name: string;
+  readonly label: string;
+  readonly options: readonly string[];
+  readonly value: number;
+  readonly baseline: number;
+  readonly derived: boolean;
+}
+
+export interface BuilderView {
+  readonly state: BuilderState;
+  readonly customer: string;
+  readonly bugTitle: string;
+  readonly scenario: string;
+  readonly conditions: readonly BuilderConditionView[];
+  readonly changed: number;
+}
+
+export interface BuilderRun {
+  readonly build: string;
+  readonly ok: boolean;
+  readonly failure: { readonly errorClass: string; readonly message: string } | null;
+}
+
+export interface DemoProject {
+  readonly key: string;
+  readonly name: string;
+}
+
+export interface DemoIssueView {
+  readonly issueKey: string;
+  readonly url: string;
+  readonly summary: string;
+  readonly customer: string;
+  readonly source: 'seed' | 'builder';
+}
+
+export type DemoLabView =
+  | { readonly status: 'UNAVAILABLE'; readonly message: string }
+  | {
+      readonly status: 'READY';
+      /** Projects the viewer can create issues in. Empty with a reason when Jira would not say. */
+      readonly projects: readonly DemoProject[];
+      readonly projectsError: string | null;
+      readonly issues: readonly DemoIssueView[];
+      readonly bugs: readonly { readonly id: DemoBug; readonly title: string }[];
+      readonly builds: readonly string[];
+    };
+
+export type DemoLabResult = { readonly ok: boolean; readonly message: string; readonly view: DemoLabView };
+
+export interface DemoLabResolverApi {
+  readonly getLab: { readonly payload: Record<string, never>; readonly result: DemoLabView };
+  readonly seed: { readonly payload: { readonly projectKey: string }; readonly result: DemoLabResult };
+  readonly reset: { readonly payload: Record<string, never>; readonly result: DemoLabResult };
+  readonly builder: { readonly payload: { readonly state: BuilderState }; readonly result: BuilderView | null };
+  readonly surprise: { readonly payload: { readonly bug: DemoBug }; readonly result: BuilderView | null };
+  readonly runScenario: { readonly payload: { readonly state: BuilderState; readonly build: string }; readonly result: BuilderRun | null };
+  readonly fileBug: { readonly payload: { readonly state: BuilderState; readonly projectKey: string }; readonly result: DemoLabResult };
+}

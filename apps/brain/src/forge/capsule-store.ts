@@ -10,6 +10,7 @@ import { err, errorMessage, MIN_SECRET_LENGTH, ok, type JiraIssueKey, type Resul
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CAPSULE_QUEUE, CAPSULE_STORAGE, redactionKeyFrom, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleQueue, type CapsuleStore } from '../capsules.ts';
 import { demoLabSource } from '../demo-lab.ts';
+import { demoLabStore } from './demo-lab-store.ts';
 
 export const capsuleStore: CapsuleStore = {
   async getLink(issueKey: JiraIssueKey): Promise<CapsuleLink | null> {
@@ -32,6 +33,10 @@ export const capsuleStore: CapsuleStore = {
   },
   async putCapsule(issueKey: JiraIssueKey, capsule: Capsule): Promise<void> {
     await kvs.set(CAPSULE_STORAGE.capsule(issueKey), capsule);
+  },
+  async clearRun(issueKey: JiraIssueKey): Promise<void> {
+    await kvs.delete(CAPSULE_STORAGE.job(issueKey));
+    await kvs.delete(CAPSULE_STORAGE.capsule(issueKey));
   },
 };
 
@@ -61,5 +66,5 @@ async function redactionKey(): Promise<string> {
 
 /** Demo Lab mode is the only source until live mode lands. */
 export function loadCapsuleDeps(): CapsuleDeps {
-  return { store: capsuleStore, queue: capsuleQueue, source: demoLabSource, redactionKey, newId: randomUUID, now: () => new Date() };
+  return { store: capsuleStore, queue: capsuleQueue, source: demoLabSource(demoLabStore), redactionKey, newId: randomUUID, now: () => new Date() };
 }

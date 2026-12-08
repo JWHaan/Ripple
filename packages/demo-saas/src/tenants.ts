@@ -293,8 +293,17 @@ export interface Escalation {
   readonly planted: readonly string[];
 }
 
-/** One escalation of a bug, with a fresh set of 25 to 45 distractors for each seed. */
-export function escalation(bug: BugId, seed: number): Escalation {
+/** The two profiles behind an escalation, before records are built. The Tenant Builder starts from `baseline`. */
+export interface EscalationProfiles {
+  readonly company: string;
+  readonly plan: RawTenant['plan'];
+  readonly baseline: ReadonlyMap<string, JsonValue>;
+  readonly failing: ReadonlyMap<string, JsonValue>;
+  /** Both sides share it, so they describe the same people. */
+  readonly recordSeed: number;
+}
+
+export function escalationProfiles(bug: BugId, seed: number): EscalationProfiles {
   const def = bugDef(bug);
   const random = seeded(seed * 2 + (bug === 'bug1' ? 0 : 1));
   const company = random.pick(COMPANIES);
@@ -308,13 +317,23 @@ export function escalation(bug: BugId, seed: number): Escalation {
     failingProfile.set(condition.id, otherValue(random, condition, baselineProfile.get(condition.id) ?? condition.values[0] ?? null));
   }
   plant(failingProfile, def, 'failing');
+  return { company, plan, baseline: baselineProfile, failing: failingProfile, recordSeed: seed * 31 + 7 };
+}
 
-  const recordSeed = seed * 31 + 7;
+/** A tenant from a profile, with records shaped to match it. */
+export function tenantFromProfile(id: string, company: string, plan: RawTenant['plan'], profile: ReadonlyMap<string, JsonValue>, recordSeed: number): RawTenant {
+  return tenant(id, company, plan, profile, recordSeed);
+}
+
+/** One escalation of a bug, with a fresh set of 25 to 45 distractors for each seed. */
+export function escalation(bug: BugId, seed: number): Escalation {
+  const def = bugDef(bug);
+  const { company, plan, baseline, failing, recordSeed } = escalationProfiles(bug, seed);
   return {
     bug,
     title: def.title,
-    failing: tenant(`t_esc_${bug}_${seed}_a`, company, plan, failingProfile, recordSeed),
-    baseline: tenant(`t_esc_${bug}_${seed}_b`, `${company} (healthy)`, plan, baselineProfile, recordSeed),
+    failing: tenant(`t_esc_${bug}_${seed}_a`, company, plan, failing, recordSeed),
+    baseline: tenant(`t_esc_${bug}_${seed}_b`, `${company} (healthy)`, plan, baseline, recordSeed),
     scenario: def.scenario,
     build: '1.4',
     planted: [...def.planted.keys()].sort(),

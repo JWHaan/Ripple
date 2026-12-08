@@ -23,6 +23,7 @@ import { runAnalysisJob } from './worker.ts';
 export { adminResolver } from './forge/admin-resolver.ts';
 export { capsuleResolver } from './forge/capsule-resolver.ts';
 export { consentResolver } from './forge/consent-resolver.ts';
+export { demoLabResolver } from './forge/demo-lab-resolver.ts';
 export { getBlockingPoliciesAction, petitionConsentAction, simulateImpactAction } from './forge/mcp-actions.ts';
 export { mcpApi } from './forge/mcp-api.ts';
 

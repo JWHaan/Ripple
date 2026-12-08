@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capsuleIntact, type Capsule } from '@ripple/capsule';
+import { capsuleIntact } from '@ripple/capsule';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKey } from '@ripple/contracts';
 import { CATALOG, escalation, exportState, type RawTenant } from '@ripple/demo-saas';
 import {
@@ -12,12 +12,10 @@ import {
   startReproduce,
   unlinkTenant,
   type CapsuleDeps,
-  type CapsuleJob,
-  type CapsuleLink,
   type CapsuleSource,
-  type CapsuleStore,
 } from './capsules.ts';
 import { DEMO_CASES, demoLabSource } from './demo-lab.ts';
+import { memoryLab, memoryStore } from './testing/capsule-fakes.ts';
 import type { CapsulePanelView } from './ui-contract.ts';
 
 function must<T>(value: T | null): T {
@@ -30,31 +28,6 @@ const AGENT: AccountId = must(parseAccountId('557058:support-agent'));
 const BUG1 = 'ledgerly-bug1-1';
 const BUG2 = 'ledgerly-bug2-1';
 
-/** KVS stand-in: values go through JSON, as they do in Forge, and every write is kept for the leak test. */
-function memoryStore(): CapsuleStore & { readonly writes: string[] } {
-  const data = new Map<string, string>();
-  const writes: string[] = [];
-  const put = (key: string, value: unknown): void => {
-    const json = JSON.stringify(value);
-    writes.push(json);
-    data.set(key, json);
-  };
-  const get = <T>(key: string): T | null => {
-    const json = data.get(key);
-    return json === undefined ? null : (JSON.parse(json) as T);
-  };
-  return {
-    writes,
-    getLink: async (issueKey) => get<CapsuleLink>(`link:${issueKey}`),
-    putLink: async (link) => put(`link:${link.issueKey}`, link),
-    deleteLink: async (issueKey) => void data.delete(`link:${issueKey}`),
-    getJob: async (issueKey) => get<CapsuleJob>(`job:${issueKey}`),
-    putJob: async (job) => put(`job:${job.issueKey}`, job),
-    getCapsule: async (issueKey) => get<Capsule>(`capsule:${issueKey}`),
-    putCapsule: async (issueKey, capsule) => put(`capsule:${issueKey}`, capsule),
-  };
-}
-
 interface Harness {
   readonly deps: CapsuleDeps;
   readonly store: ReturnType<typeof memoryStore>;
@@ -62,7 +35,7 @@ interface Harness {
   clock: number;
 }
 
-function harness(source: CapsuleSource = demoLabSource): Harness {
+function harness(source: CapsuleSource = demoLabSource(memoryLab())): Harness {
   const store = memoryStore();
   const queued: Harness['queued'] = [];
   let ids = 0;
@@ -225,10 +198,11 @@ test('unlinking before any capsule returns the issue to the customer list', asyn
 
 test('an honest failure is recorded and shown, not a capsule', async () => {
   // The same escalation on the fixed build: nothing fails, so there is nothing to shrink.
+  const base = demoLabSource(memoryLab());
   const fixedBuild: CapsuleSource = {
-    ...demoLabSource,
-    load: (tenantId) => {
-      const loaded = demoLabSource.load(tenantId);
+    ...base,
+    load: async (tenantId) => {
+      const loaded = await base.load(tenantId);
       return loaded === null ? null : { ...loaded, build: '1.5' };
     },
   };
