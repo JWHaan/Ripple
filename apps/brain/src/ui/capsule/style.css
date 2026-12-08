@@ -1,0 +1,171 @@
+@import '../theme.css';
+
+/* Capsule-panel additions. An issue panel is narrow, so everything stacks. */
+.page {
+  padding: 12px 4px;
+  gap: 12px;
+}
+
+.card {
+  padding: 16px;
+}
+
+.spread {
+  justify-content: space-between;
+}
+
+.customer {
+  display: grid;
+}
+
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 9px 12px;
+  width: 100%;
+}
+
+.stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stepper li {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.stepper li.done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.stepper li.current {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 650;
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid currentcolor;
+}
+
+.status[data-status='failing'] {
+  color: var(--warn);
+}
+
+.status[data-status='fixed'] {
+  color: var(--ok);
+}
+
+.status[data-status='regressed'] {
+  color: var(--danger);
+}
+
+.shrink .count {
+  font-size: 28px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  font-weight: 600;
+}
+
+.chip .was {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.proof {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.proof caption {
+  text-align: left;
+  padding-bottom: 6px;
+}
+
+.proof th,
+.proof td {
+  text-align: left;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.passes {
+  color: var(--ok);
+}
+
+.fails_same {
+  color: var(--danger);
+}
+
+.fails_other {
+  color: var(--warn);
+}
+
+.tag[data-holds='true'] {
+  color: var(--ok);
+}
+
+.tag[data-holds='false'] {
+  color: var(--danger);
+}
+
+.badge {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.badge.exposure {
+  border-color: var(--info);
+  color: var(--info);
+}
+
+details {
+  display: grid;
+  gap: 10px;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}

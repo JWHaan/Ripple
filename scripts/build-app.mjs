@@ -2,7 +2,7 @@
 // packaging. @ripple/contracts is resolved from source and inlined, so the deployed bundle
 // has no workspace symlink and no node_modules to resolve at runtime.
 import { build } from 'esbuild';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -63,6 +63,7 @@ const pages = {
   brain: [
     { name: 'admin', dir: 'apps/brain/src/ui/admin' },
     { name: 'consent', dir: 'apps/brain/src/ui/consent' },
+    { name: 'capsule', dir: 'apps/brain/src/ui/capsule' },
   ],
 }[app];
 for (const page of pages) {
@@ -83,6 +84,8 @@ for (const page of pages) {
   // The source page names main.ts (so editors and tsc resolve it); the built page names main.js.
   const html = readFileSync(`${sourceDir}/index.html`, 'utf8').replace('src="./main.ts"', 'src="./main.js"');
   writeFileSync(`${pageDir}/index.html`, html);
+  // A module icon is referenced as resource:<key>;icon.svg, so it ships beside the page.
+  if (existsSync(`${sourceDir}/icon.svg`)) copyFileSync(`${sourceDir}/icon.svg`, `${pageDir}/icon.svg`);
   const pageFiles = Object.keys(pageBuild.metafile.outputs).map((file) => file.slice(file.indexOf(`dist/${page.name}/`) + `dist/${page.name}/`.length));
   const pageProblems = [];
   if (!html.includes('src="./main.js"')) pageProblems.push(`${page.name} page does not load its script`);

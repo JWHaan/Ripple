@@ -200,6 +200,17 @@ modules:
       resolver:
         function: consent-resolver-fn
 
+  # Reprobase capsule panel (src/ui/capsule), built into dist/capsule. Link the issue to a customer,
+  # press Reproduce, read the capsule. Needs no new scope: it reads Ledgerly (Demo Lab) in-process
+  # and keeps capsules in Forge KVS.
+  jira:issuePanel:
+    - key: reprobase-capsule
+      title: Reprobase capsule
+      icon: resource:capsule-ui;icon.svg
+      resource: capsule-ui
+      resolver:
+        function: capsule-resolver-fn
+
   # Risk override approval: a Jira status change on a ticket filed by /v1/accept-risk releases
   # the gate when a designated risk officer makes it. Everything else is ignored, and refusals
   # are audited by the handler.
@@ -214,6 +225,10 @@ modules:
     - key: analysis-consumer
       queue: ripple-analysis
       function: analysis-worker-fn
+    # Reproduce only enqueues; capture, shrink, proof and exposure run here.
+    - key: capsule-consumer
+      queue: reprobase-capsules
+      function: capsule-worker-fn
 
   # Forge LLMs (Atlassian-hosted). Explains impact; never decides the gate outcome.
   llm:
@@ -232,6 +247,11 @@ modules:
       handler: index.adminResolver
     - key: consent-resolver-fn
       handler: index.consentResolver
+    - key: capsule-resolver-fn
+      handler: index.capsuleResolver
+    - key: capsule-worker-fn
+      handler: index.runCapsule
+      timeoutSeconds: 300
     - key: issue-updated-fn
       handler: index.onIssueUpdated
     - key: mcp-api-fn
@@ -249,6 +269,8 @@ resources:
     path: dist/admin
   - key: consent-ui
     path: dist/consent
+  - key: capsule-ui
+    path: dist/capsule
 
 permissions:
   # Map form (instead of a list) because Teamwork Graph can only be called as a user:

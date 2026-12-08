@@ -6,11 +6,14 @@ import {
   analysisKeySchema,
   apiError,
   decodeValue,
+  parseJiraIssueKey,
   type Verdict,
   type WebTriggerRequestShape,
   type WebTriggerResponseShape,
 } from '@ripple/contracts';
 import { z } from 'zod';
+import { runCapsuleJob } from './capsules.ts';
+import { loadCapsuleDeps } from './forge/capsule-store.ts';
 import { loadBrainDeps } from './forge/deps.ts';
 import { store } from './forge/store.ts';
 import { handleIssueUpdated } from './override.ts';
@@ -18,6 +21,7 @@ import { handleBrainRequest } from './router.ts';
 import { runAnalysisJob } from './worker.ts';
 
 export { adminResolver } from './forge/admin-resolver.ts';
+export { capsuleResolver } from './forge/capsule-resolver.ts';
 export { consentResolver } from './forge/consent-resolver.ts';
 export { getBlockingPoliciesAction, petitionConsentAction, simulateImpactAction } from './forge/mcp-actions.ts';
 export { mcpApi } from './forge/mcp-api.ts';
@@ -55,6 +59,26 @@ export async function runAnalysis(event: unknown, context: unknown): Promise<voi
       : `analysis skipped: ${outcome.reason}`,
   );
   if (outcome.kind === 'DONE') for (const line of describeVerdict(outcome.verdict)) console.log(`  ${line}`);
+}
+
+const capsuleJobSchema = z.object({ body: z.object({ issueKey: z.string(), jobId: z.string().min(1).max(64) }) });
+
+/** Queue consumer for Reprobase: reproduces one issue's customer. Logs counts only, never state. */
+export async function runCapsule(event: unknown): Promise<void> {
+  const job = decodeValue(capsuleJobSchema, event);
+  const issueKey = job.ok ? parseJiraIssueKey(job.value.body.issueKey) : null;
+  if (!job.ok || issueKey === null) {
+    console.error('reprobase dropped a malformed capsule job');
+    return;
+  }
+  const outcome = await runCapsuleJob(loadCapsuleDeps(), issueKey, job.value.body.jobId);
+  console.log(
+    outcome.kind === 'CAPSULE'
+      ? `capsule ${outcome.capsuleId} for ${issueKey}: ${outcome.conditions} conditions in ${outcome.probes} probes`
+      : outcome.kind === 'FAILED'
+        ? `capsule run for ${issueKey} ended ${outcome.failure} after ${outcome.probes} probes`
+        : `capsule run for ${issueKey} skipped: ${outcome.reason}`,
+  );
 }
 
 /** Jira `avi:jira:updated:issue`: a risk officer moving an override request releases the gate. */

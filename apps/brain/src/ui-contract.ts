@@ -95,3 +95,91 @@ export interface ConsentResolverApi {
   readonly getConsent: { readonly payload: Record<string, never>; readonly result: ConsentView };
   readonly approve: { readonly payload: { readonly headSha: string }; readonly result: { readonly ok: boolean; readonly message: string; readonly view: ConsentView } };
 }
+
+// --- Reprobase capsule panel (src/ui/capsule) ------------------------------------------------
+
+export type CapsulePhase = 'capture' | 'strip' | 'confirm' | 'shrink' | 'prove' | 'exposure' | 'done';
+
+/** A customer an issue can be linked to. In Demo Lab mode, one of Ledgerly's escalations. */
+export interface CapsuleTenantOption {
+  readonly id: string;
+  readonly label: string;
+  readonly summary: string;
+}
+
+/** Why a Reproduce run ended without a capsule. Each is an honest answer, not an error. */
+export type CapsuleRunFailure = 'not_reproducible' | 'baseline_fails' | 'redaction_sensitive' | 'plan_mismatch' | 'timed_out' | 'internal_error';
+
+export interface CapsuleConditionView {
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  /** What a healthy customer on the same plan has instead. */
+  readonly baselineLabel: string | null;
+  /** Labels of other minimal conditions this one needs. */
+  readonly requires: readonly string[];
+}
+
+export interface CapsuleProofRow {
+  readonly label: string;
+  /** Labels removed for this probe: the condition, and anything that needs it. */
+  readonly removed: readonly string[];
+  readonly outcome: 'passes' | 'fails_same' | 'fails_other';
+}
+
+export interface CapsuleRerunView {
+  readonly build: string;
+  readonly commit: string | null;
+  readonly outcome: 'passes' | 'fails_same' | 'fails_other';
+  readonly at: string;
+}
+
+export interface CapsuleSummary {
+  readonly id: string;
+  readonly hash: string;
+  readonly intact: boolean;
+  readonly status: 'failing' | 'fixed' | 'regressed';
+  readonly minimality: 'minimal' | 'exhausted';
+  readonly tenant: string;
+  readonly scenario: string;
+  readonly build: string;
+  readonly signature: { readonly errorClass: string; readonly message: string; readonly frame: string };
+  readonly conditions: readonly CapsuleConditionView[];
+  readonly differences: number;
+  readonly ruledOut: number;
+  readonly probes: number;
+  readonly proof: { readonly holds: boolean; readonly rows: readonly CapsuleProofRow[]; readonly flakeRuns: number; readonly flakeFailures: number };
+  readonly exposure: { readonly matched: number; readonly scanned: number } | null;
+  readonly redaction: { readonly secretsRemoved: number; readonly piiReplaced: number; readonly fields: number };
+  readonly secondFailures: number;
+  readonly reruns: readonly CapsuleRerunView[];
+  readonly builds: readonly string[];
+  readonly createdAt: string;
+  readonly durationMs: number;
+  /** Ready to paste into a coding agent. Built from the capsule only. */
+  readonly fixPrompt: string;
+  readonly cliCommand: string;
+}
+
+export interface CapsuleLinkView {
+  readonly tenantId: string;
+  readonly tenantLabel: string;
+  readonly summary: string;
+}
+
+export type CapsulePanelView =
+  | { readonly status: 'UNAVAILABLE'; readonly message: string }
+  | { readonly status: 'UNLINKED'; readonly tenants: readonly CapsuleTenantOption[] }
+  | { readonly status: 'READY'; readonly link: CapsuleLinkView; readonly lastFailure: CapsuleRunFailure | null }
+  | { readonly status: 'RUNNING'; readonly link: CapsuleLinkView; readonly phase: CapsulePhase; readonly probes: number; readonly startedAt: string }
+  | { readonly status: 'CAPSULE'; readonly link: CapsuleLinkView; readonly capsule: CapsuleSummary };
+
+export type CapsuleResult = { readonly ok: boolean; readonly message: string; readonly view: CapsulePanelView };
+
+export interface CapsuleResolverApi {
+  readonly getCapsule: { readonly payload: Record<string, never>; readonly result: CapsulePanelView };
+  readonly linkTenant: { readonly payload: { readonly tenantId: string }; readonly result: CapsuleResult };
+  readonly unlinkTenant: { readonly payload: Record<string, never>; readonly result: CapsuleResult };
+  readonly reproduce: { readonly payload: Record<string, never>; readonly result: CapsuleResult };
+  readonly rerun: { readonly payload: { readonly build: string }; readonly result: CapsuleResult };
+}

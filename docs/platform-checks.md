@@ -118,3 +118,12 @@ npm run verify
   - Any Bitbucket scope in Brain (forbidden by `check:scopes`).
 - To settle it: add the two modules, run `forge lint`, deploy to `development`, and check whether
   `forge install --upgrade` on the dev site asks for new consent.
+- **Update, 8 Dec (capsule panel landed):** `jira:issuePanel` `reprobase-capsule`, the
+  `reprobase-capsules` queue consumer and two functions are now in `apps/brain/manifest.yml`, with no
+  new scope or egress. Still to do:
+  - `forge lint` could not run on this machine: the Forge CLI needs Node `^22.23.4 || ^24.22.1 ||
+    >=26.12.1`, and the machine has 22.17.1. Run it on a newer Node before the development deploy.
+  - The panel's `icon` is `resource:capsule-ui;icon.svg`. The build copies `icon.svg` into
+    `dist/capsule`. VERIFY that Forge accepts an SVG resource icon for `jira:issuePanel`.
+  - Deviation: the issue's tenant link is stored in KVS (`capsule:link:{issueKey}`), not as an issue
+    property. Brain owns the record, and linking needs no Jira write.
