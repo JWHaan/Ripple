@@ -7,7 +7,7 @@
 #
 # Install: forge install --product bitbucket --site bitbucket.org/<team-workspace>
 # After install a workspace admin must enable "Custom merge checks" and mark
-# "Ripple blast-radius gate" as Required (Required checks need Bitbucket Premium).
+# "Reprobase merge gate" as Required (Required checks need Bitbucket Premium).
 app:
   id: ari:cloud:ecosystem::app/0714660c-88e4-4b45-970c-3d0e586e0e16
   runtime:
@@ -30,11 +30,11 @@ modules:
   bitbucket:mergeCheck:
     - key: ripple-merge-check
       function: merge-check-fn
-      name: Ripple blast-radius gate
+      name: Reprobase merge gate
       description: >-
-        Blocks merge until every downstream owning team has signed off on the
-        current commit, or a designated risk officer has approved the Jira
-        override ticket for it.
+        Blocks merge until every Reprobase capsule pinned on the destination
+        branch passes on the pull request's exact head commit, and (where a
+        ripple.yml declares downstream owners) until they have signed off.
       # on-reviewer-status-changed re-reads the stored gate when someone approves, so the
       # native check reflects a sign-off or accepted risk without another push.
       triggers:
@@ -94,7 +94,11 @@ permissions:
     # PR events, merge-check subscription, PR metadata and diff.
     - read:pullrequest:bitbucket
     # Read ripple.yml from the PR's destination branch (then head commit), and repo full_name / URL.
+    # Also .reprobase/capsules.json, the capsules pinned on the destination branch.
     - read:repository:bitbucket
+    # Reprobase: read the Pipelines run, its steps and the capsule step's log for the PR head commit.
+    # Gate reads the result itself rather than trusting a build status anyone can post.
+    - read:pipeline:bitbucket
     # Gate state, signoffs, audit log (Forge KVS).
     - storage:app
   external:

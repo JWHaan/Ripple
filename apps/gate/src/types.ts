@@ -28,6 +28,7 @@ import type {
   WorkspaceUuid,
 } from '@ripple/contracts';
 import { analysisKeyString, prKeyString } from '@ripple/contracts';
+import type { CapsuleCheck } from './capsule-gate.ts';
 
 /** Analysis attempts per head SHA that follow each other quickly. After them, see SLOW_RETRY_MS. */
 export const MAX_ANALYSIS_ATTEMPTS = 3;
@@ -374,8 +375,10 @@ export type PanelView =
       readonly headSha: CommitSha;
       readonly pullRequest: PanelPullRequest;
       readonly record: GateRecord;
-      /** Exactly what the merge check returns for this record right now. */
+      /** Exactly what the merge check returns for this record right now, capsules included. */
       readonly check: { readonly status: 'PASSED' | 'FAILED' | 'INELIGIBLE'; readonly message: string };
+      /** Reprobase capsules for this head (state NO_CAPSULES when the branch pins none). */
+      readonly capsules: CapsuleCheck | null;
       /** Required spaces with no sign-off yet (empty outside SIGNOFF_REQUIRED). */
       readonly outstandingSpaceKeys: readonly SpaceKey[];
       /** ANALYSIS_FAILED only: true when Ripple will retry this commit by itself. */

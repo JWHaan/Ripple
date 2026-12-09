@@ -1,0 +1,20 @@
+{
+  "name": "@ripple/reprobase-cli",
+  "private": true,
+  "version": "0.1.0",
+  "description": "reprobase: rerun Reprobase capsules against the code at this checkout, for a laptop or a Bitbucket Pipelines step. Prints the result lines Gate reads.",
+  "type": "module",
+  "bin": {
+    "reprobase": "./dist/reprobase.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/run.ts",
+      "default": "./src/run.ts"
+    }
+  },
+  "dependencies": {
+    "@ripple/capsule": "0.1.0",
+    "@ripple/contracts": "1.0.0"
+  }
+}

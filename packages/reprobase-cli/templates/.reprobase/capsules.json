@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "capsules": [
+    {
+      "id": "cap_0123456789abcdef",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "issueKey": "DEMO-1",
+      "title": "Replace with `reprobase pin <cap_id>`"
+    }
+  ]
+}

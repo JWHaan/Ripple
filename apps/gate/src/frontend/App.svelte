@@ -4,12 +4,15 @@
   import { call, openExternal } from './bridge.ts';
   import AcceptRisk from './components/AcceptRisk.svelte';
   import Badge from './components/Badge.svelte';
+  import Capsules from './components/Capsules.svelte';
   import Findings from './components/Findings.svelte';
   import Signoffs from './components/Signoffs.svelte';
-  import { STATE_LABEL, formatDate, isComplete, shortSha } from './format.ts';
+  import { CAPSULE_STATE_LABEL, STATE_LABEL, formatDate, isComplete, shortSha } from './format.ts';
 
   const PENDING_POLL_MS = 3000;
   const UNAVAILABLE_POLL_MS = 15000;
+  /** A capsule run takes a minute or two; Pipelines is read on every refresh, so not too often. */
+  const CAPSULE_POLL_MS = 10000;
 
   let view = $state<PanelView | null>(null);
   let notice = $state<{ tone: 'ok' | 'danger'; text: string } | null>(null);
@@ -67,6 +70,8 @@
     const delay =
       current?.status === 'READY' && current.record.state === 'ANALYSIS_PENDING'
         ? PENDING_POLL_MS
+        : current?.status === 'READY' && current.capsules?.state === 'CAPSULE_RUN_PENDING'
+          ? CAPSULE_POLL_MS
         : current?.status === 'UNAVAILABLE'
           ? UNAVAILABLE_POLL_MS
           : null;
@@ -78,8 +83,8 @@
   /** The merge check's own text, except where it points at this panel. */
   function statusLine(current: Extract<PanelView, { status: 'READY' }>): string {
     const record = current.record;
-    // A block the sign-off counts cannot explain (e.g. an invalid attestation) keeps its own text.
-    if (record.state !== 'SIGNOFF_REQUIRED' || current.check.message.includes('ATTESTATION_INVALID')) return current.check.message;
+    // A block the sign-off counts cannot explain (e.g. an invalid attestation or a capsule) keeps its own text.
+    if (record.state !== 'SIGNOFF_REQUIRED' || current.check.message.includes('Capsules:') || current.check.message.includes('ATTESTATION_INVALID')) return current.check.message;
     const { signoffRequirements } = record.verdict;
     const unverified = signoffRequirements.filter((requirement) => requirement.roster.status === 'DEGRADED').map((requirement) => requirement.spaceKey);
     if (unverified.length > 0) {
@@ -97,11 +102,12 @@
   <header class="top">
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
-      <span class="wordmark">Ripple</span>
-      <span class="tagline">blast-radius gate</span>
+      <span class="wordmark">Reprobase</span>
+      <span class="tagline">merge gate</span>
     </div>
     {#if view?.status === 'READY'}
-      {@const badge = STATE_LABEL[view.record.state]}
+      {@const capsuleGated = view.capsules !== null && view.capsules.state !== 'NO_CAPSULES'}
+      {@const badge = capsuleGated && view.capsules !== null && view.record.state === 'NO_SENSITIVE_SURFACE' ? CAPSULE_STATE_LABEL[view.capsules.state] : STATE_LABEL[view.record.state]}
       <Badge tone={badge.tone} label={badge.label} pulse={view.record.state === 'ANALYSIS_PENDING'} />
     {/if}
   </header>
@@ -114,7 +120,7 @@
       <button class="ghost" disabled={refreshing} onclick={() => void refresh()}>Retry</button>
     </section>
   {:else if view.status === 'NOT_OPEN'}
-    <section class="card quiet"><p>This pull request is {view.prState.toLowerCase()}. Ripple only gates open pull requests.</p></section>
+    <section class="card quiet"><p>This pull request is {view.prState.toLowerCase()}. Reprobase only gates open pull requests.</p></section>
   {:else}
     {@const record = view.record}
     <section class="card status" data-check={view.check.status}>
@@ -134,8 +140,12 @@
       <div class="notice" data-tone={notice.tone} role="status">{notice.text}</div>
     {/if}
 
+    {#if view.capsules !== null && view.capsules.state !== 'NO_CAPSULES'}
+      <Capsules check={view.capsules} />
+    {/if}
+
     {#if record.state === 'NO_SENSITIVE_SURFACE'}
-      <section class="card quiet"><p>No schema, API contract, auth, config or shared-library surface was touched. Ripple stays out of the way.</p></section>
+      <section class="card quiet"><p>No schema, API contract, auth, config or shared-library surface was touched, so no downstream sign-off is needed.</p></section>
     {:else}
       {#if record.state === 'ANALYSIS_PENDING'}
         <section class="card quiet">

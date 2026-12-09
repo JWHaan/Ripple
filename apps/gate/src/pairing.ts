@@ -29,6 +29,7 @@ import {
   type SigningKey,
   type WorkspaceUuid,
 } from '@ripple/contracts';
+import type { CapsulePort } from './capsule-gate.ts';
 import type { BrainClient, GateDeps, GateStore, PairingStore, BitbucketPort } from './ports.ts';
 import type { PairingRecord } from './types.ts';
 
@@ -159,6 +160,7 @@ export function depsFor(
     readonly store: GateStore;
     readonly pairings: PairingStore;
     readonly bitbucket: BitbucketPort;
+    readonly capsules: CapsulePort;
     readonly now: () => Date;
     readonly newId: () => string;
     readonly brainFor: (record: PairingRecord) => BrainClient;
@@ -169,6 +171,7 @@ export function depsFor(
     store: shared.store,
     pairings: shared.pairings,
     bitbucket: shared.bitbucket,
+    capsules: shared.capsules,
     brain: shared.brainFor(record),
     verifyKeys: [record.key],
     signingKey: record.key,

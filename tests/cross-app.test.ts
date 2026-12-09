@@ -287,7 +287,7 @@ function unpairedWorld() {
       signoff: (request: Parameters<typeof gate.deps.brain.signoff>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.signoff, request, signoffResponseSchema, record.key, now().getTime()),
       acceptRisk: (request: Parameters<typeof gate.deps.brain.acceptRisk>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, record.key, now().getTime()),
     });
-    return depsFor({ store: gate.store, pairings: gate.pairings, bitbucket: gate.bitbucket, now, newId: gate.deps.newId, brainFor }, record);
+    return depsFor({ store: gate.store, pairings: gate.pairings, bitbucket: gate.bitbucket, capsules: gate.deps.capsules, now, newId: gate.deps.newId, brainFor }, record);
   };
   routers[BRAIN_URL] = async (request) => handleBrainRequest(await brainNow(), request);
   routers[GATE_URL] = async (request) => handleGateRequest(await gateNow(), request);

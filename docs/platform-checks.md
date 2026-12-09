@@ -75,12 +75,25 @@ npm run verify
   12 KB of JSON, well under the Forge KVS value limit.
 - Still open: one real run inside a queue consumer in the development environment, once the Brain
   consumer exists.
+- **Update, 9 Dec (jw):** measured inside a Forge function on 7 Dec with the narrowing spike
+  (`spikes/reprobase-narrowing/`, not committed), deployed to Brain's development environment on
+  Node 24 behind a temporary web trigger: **20–64 ms** to narrow each of 3 planted multi-condition
+  bugs, **200–460 ms** including exposure over 200 customers. Exposure over 20,000 customers took
+  about 10 s, so large populations belong in the queue consumer, not a resolver. The trigger was
+  removed and dev redeployed clean from `main` afterwards. This settles the timing question; the
+  queue-consumer run above only confirms it on the real code.
 - Budget already available: Brain's `analysis-worker-fn` is declared with `timeoutSeconds: 300`
   (`apps/brain/manifest.yml`). A new capsule consumer can use the same value.
 
 ### 4.2 How Gate learns a rerun result (plan section 6.3)
 
-- **Partial: leaning to option 1, not yet tested against the sandbox.**
+- **Partial: option 1 built (9 Dec, branch `reprobase-gate`), not yet run against the sandbox.**
+  Gate now declares `read:pipeline:bitbucket` and reads the run, its steps and the capsule step's log
+  itself (`apps/gate/src/forge/capsules.ts`); see [reprobase-gate.md](reprobase-gate.md). Two findings
+  while building it: Pipelines' `target.commit.hash` filter misses pull request builds given a full
+  hash (BCLOUD-23160), so Gate lists recent runs and matches the commit itself; and a community
+  report says some pipeline-adjacent endpoints refuse Forge app tokens. If the sandbox shows that,
+  option 2 slots in behind the same `CapsulePort` without touching the merge logic.
 - Gate's scopes today are `read:pullrequest:bitbucket`, `read:repository:bitbucket` and `storage:app`
   (`apps/gate/manifest.yml`). Option 1 needs a pipeline read scope, `read:pipeline:bitbucket`
   (**VERIFY** the exact name in the Forge Bitbucket scope list). It ends in `:bitbucket`, so
@@ -94,6 +107,8 @@ npm run verify
   runs on, so a pull request can change what "the capsule step" does. That is why plan section 6.2
   makes any change to `bitbucket-pipelines.yml`, capsule files or the runner CRITICAL in
   `noise-gate.ts`. The two pieces are one defence and must ship together.
+  **Done 9 Dec:** rule `D7.capsule-harness` (CRITICAL) covers `bitbucket-pipelines.yml` at the root and
+  everything under `.reprobase/`, and the capsule check blocks a pull request that touches them.
 - To settle it: in the sandbox, run a custom pipeline on a PR head commit, then call
   `GET /2.0/repositories/{workspace}/{repo}/pipelines/?target.commit.hash=...` (and the steps endpoint)
   from Gate with the new scope. Record whether Forge `asApp()` can read it.

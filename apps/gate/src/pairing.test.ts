@@ -28,6 +28,7 @@ import {
   MemoryPairingStore,
   MemoryGateStore,
   FakeBitbucket,
+  FakeCapsules,
   FakeBrain,
   SHA_A,
   TEST_KEY,
@@ -113,7 +114,7 @@ class FakeJira {
   }
 
   shared() {
-    return { store: this.gate.store, pairings: this.gate.pairings, bitbucket: this.gate.bitbucket, now: () => this.gate.clock.now, newId: () => 'id', brainFor: () => noBrain };
+    return { store: this.gate.store, pairings: this.gate.pairings, bitbucket: this.gate.bitbucket, capsules: new FakeCapsules(), now: () => this.gate.clock.now, newId: () => 'id', brainFor: () => noBrain };
   }
 }
 

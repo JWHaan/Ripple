@@ -22,6 +22,7 @@ import {
   type SurfaceFinding,
   type SurfaceKind,
 } from '@ripple/contracts';
+import { CAPSULE_HARNESS_FILE, CAPSULE_HARNESS_RULE, isHarnessPath } from './capsule-gate.ts';
 
 export interface FileChange {
   readonly path: string;
@@ -130,7 +131,7 @@ const IGNORED_PATH = [
 const DOC_DIRECTORY = /(^|\/)(?:(?:docs?|specs?|examples?)\/)+/gi;
 
 function isIgnoredPath(path: string): boolean {
-  if (RIPPLE_CONFIG_FILE.test(path)) return false;
+  if (RIPPLE_CONFIG_FILE.test(path) || isHarnessPath(path)) return false;
   const considered = CONTRACT_FILE.some((pattern) => pattern.test(path)) ? path.replace(DOC_DIRECTORY, '$1') : path;
   return IGNORED_PATH.some((pattern) => pattern.test(considered));
 }
@@ -152,6 +153,8 @@ export const RIPPLE_CONFIG_RULE = 'D0.ripple-config';
 /** A directory of that name counts too: it would stand in the declaration's place. */
 const RIPPLE_CONFIG_FILE = /^ripple\.ya?ml(\/|$)/;
 export const UNREAD_DIFF_RULE = 'D0.unread-diff';
+/** D7: Reprobase's capsule harness. Defined with the capsule check, which is what it protects. */
+export { CAPSULE_HARNESS_RULE };
 
 interface PathRule {
   readonly id: string;
@@ -170,6 +173,13 @@ const PATH_RULES: readonly PathRule[] = [
     severity: 'CRITICAL',
     label: 'Ripple downstream declaration',
     patterns: [RIPPLE_CONFIG_FILE],
+  },
+  {
+    id: CAPSULE_HARNESS_RULE,
+    kind: 'CONFIG_CONTRACT',
+    severity: 'CRITICAL',
+    label: 'Reprobase capsule harness',
+    patterns: CAPSULE_HARNESS_FILE,
   },
   {
     id: 'D1.schema-migration',
@@ -337,7 +347,8 @@ function detect(file: FileChange): SurfaceFinding[] {
   const changed = [...file.added, ...file.removed];
   const renamed = file.previousPath !== undefined && file.previousPath !== file.path;
   // What looks like a comment in code need not be one in YAML: a line of dashes breaks the declaration.
-  const isDeclaration = RIPPLE_CONFIG_FILE.test(file.path);
+  // Nor in a pipeline: a `# ...` line inside a block scalar is a shell line that runs.
+  const isDeclaration = RIPPLE_CONFIG_FILE.test(file.path) || paths.some(isHarnessPath);
   if (!isDeclaration && !isSubstantive(changed) && !renamed && file.opaque !== true) return [];
 
   const counts = `(+${file.added.length} −${file.removed.length})`;

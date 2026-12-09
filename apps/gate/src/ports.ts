@@ -20,6 +20,7 @@ import type {
   SpaceKey,
   WorkspaceUuid,
 } from '@ripple/contracts';
+import type { CapsulePort } from './capsule-gate.ts';
 import type { StoredSignoff } from './signoffs.ts';
 import type { AuditEvent, GateRecord, PairingRecord, PrPointer, PullRequestSnapshot, SignoffRecord } from './types.ts';
 
@@ -117,6 +118,8 @@ export interface GateDeps {
   readonly pairings: PairingStore;
   readonly bitbucket: BitbucketPort;
   readonly brain: BrainClient;
+  /** Reprobase: the guard file and the Pipelines runs the capsule check reads (capsule-gate.ts). */
+  readonly capsules: CapsulePort;
   /** Accepted keys for inbound requests. Exactly the paired key (single key, no fallback). */
   readonly verifyKeys: readonly SigningKey[];
   /** The paired key, used for signed outbound calls and for sealing audit events. */

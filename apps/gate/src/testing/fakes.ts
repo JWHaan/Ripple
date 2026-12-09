@@ -29,6 +29,7 @@ import {
   type SpaceKey,
   type WorkspaceUuid,
 } from '@ripple/contracts';
+import { CAPSULE_STEP_NAME, sameCommit, type CapsulePort, type PipelineRun, type PipelineStep } from '../capsule-gate.ts';
 import type { BitbucketError, BitbucketPort, BrainClient, Contributors, GateDeps, GateStore, PairingStore, RepoRef, RepositoryFacts } from '../ports.ts';
 import { signoffSlotLimit, type StoredSignoff } from '../signoffs.ts';
 import { approvalsOf, hasVerdict, withSignoffs } from '../state.ts';
@@ -221,6 +222,58 @@ export class FakeBitbucket implements BitbucketPort {
   }
 }
 
+/**
+ * Pipelines and the guard file, for the capsule check. No guard by default, so capsules do not
+ * apply and every Ripple test sees Gate as it was.
+ */
+export class FakeCapsules implements CapsulePort {
+  /** `.reprobase/capsules.json` text, by commit; `*` = at every commit. */
+  readonly guards = new Map<string, string>();
+  runs: PipelineRun[] = [];
+  readonly stepsByRun = new Map<string, PipelineStep[]>();
+  readonly logs = new Map<string, string>();
+  failure: BitbucketError | null = null;
+  calls = { guard: 0, runs: 0, steps: 0, log: 0 };
+
+  async guardFile(_repo: RepoRef, commit: string): Promise<Result<string | null, BitbucketError>> {
+    this.calls.guard += 1;
+    if (this.failure !== null) return err(this.failure);
+    return ok(this.guards.get(commit) ?? this.guards.get('*') ?? null);
+  }
+  async runsAt(_repo: RepoRef, headSha: CommitSha): Promise<Result<readonly PipelineRun[], BitbucketError>> {
+    this.calls.runs += 1;
+    if (this.failure !== null) return err(this.failure);
+    return ok(this.runs.filter((run) => sameCommit(run.commit, headSha)).sort((a, b) => b.buildNumber - a.buildNumber));
+  }
+  async steps(_repo: RepoRef, runUuid: string): Promise<Result<readonly PipelineStep[], BitbucketError>> {
+    this.calls.steps += 1;
+    if (this.failure !== null) return err(this.failure);
+    return ok(this.stepsByRun.get(runUuid) ?? []);
+  }
+  async stepLog(_repo: RepoRef, runUuid: string, stepUuid: string): Promise<Result<string, BitbucketError>> {
+    this.calls.log += 1;
+    if (this.failure !== null) return err(this.failure);
+    return ok(this.logs.get(`${runUuid}/${stepUuid}`) ?? '');
+  }
+
+  /** Adds a run of the capsule step at `commit`, completed with `result` and `log` unless still running. */
+  addRun(commit: string, buildNumber: number, step: { readonly state?: PipelineStep['state']; readonly result?: PipelineStep['result']; readonly log?: string; readonly name?: string } = {}): PipelineRun {
+    const hex = buildNumber.toString(16).padStart(12, '0');
+    const uuid = `{00000000-0000-4000-8000-${hex}}`;
+    const stepUuid = `{11111111-0000-4000-8000-${hex}}`;
+    const state = step.state ?? 'COMPLETED';
+    const result = state === 'COMPLETED' ? (step.result ?? 'SUCCESSFUL') : null;
+    const run: PipelineRun = { uuid, buildNumber, commit, state, result, createdOn: '2026-12-09T10:00:00.000Z' };
+    this.runs.push(run);
+    this.stepsByRun.set(uuid, [
+      { uuid: `{22222222-0000-4000-8000-${hex}}`, name: 'Build', state: 'COMPLETED', result: 'SUCCESSFUL' },
+      { uuid: stepUuid, name: step.name ?? CAPSULE_STEP_NAME, state, result },
+    ]);
+    this.logs.set(`${uuid}/${stepUuid}`, step.log ?? '');
+    return run;
+  }
+}
+
 export class FakeBrain implements BrainClient {
   readonly requests: AnalyzeRequest[] = [];
   respond: (request: AnalyzeRequest) => Result<AnalyzeResponse, CallError> = (request) =>
@@ -242,6 +295,7 @@ export interface GateHarness {
   readonly store: MemoryGateStore;
   readonly pairings: MemoryPairingStore;
   readonly bitbucket: FakeBitbucket;
+  readonly capsules: FakeCapsules;
   readonly brain: FakeBrain;
   readonly clock: { now: Date };
 }
@@ -250,12 +304,14 @@ export function gateHarness(brain: BrainClient & Partial<FakeBrain> = new FakeBr
   const store = new MemoryGateStore();
   const pairings = new MemoryPairingStore(pairing);
   const bitbucket = new FakeBitbucket();
+  const capsules = new FakeCapsules();
   const clock = { now: new Date('2026-11-26T10:00:00.000Z') };
   let id = 0;
   const deps: GateDeps = {
     store,
     pairings,
     bitbucket,
+    capsules,
     brain,
     verifyKeys: pairing === null ? [] : [pairing.key],
     signingKey: pairing?.key ?? TEST_KEY,
@@ -264,7 +320,7 @@ export function gateHarness(brain: BrainClient & Partial<FakeBrain> = new FakeBr
     now: () => clock.now,
     newId: () => `audit-${(id += 1)}`,
   };
-  return { deps, store, pairings, bitbucket, brain: brain as FakeBrain, clock };
+  return { deps, store, pairings, bitbucket, capsules, brain: brain as FakeBrain, clock };
 }
 
 export const TOKEN_DIFF = [

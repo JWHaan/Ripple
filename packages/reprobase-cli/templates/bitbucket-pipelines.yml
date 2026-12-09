@@ -1,0 +1,29 @@
+# Reprobase capsule run. Copy to the repository root as bitbucket-pipelines.yml.
+#
+# Gate reads the step named exactly "Reprobase capsules" on the pull request's head commit, and the
+# result lines it prints. It never trusts a build status. Any change to this file or to .reprobase/
+# blocks the pull request that makes it (capsule harness, noise-gate rule D7), so land changes here
+# in their own pull request, reviewed by a person.
+#
+# Secured repository variables: REPROBASE_TOKEN (a CLI token from Reprobase's Jira settings) and
+# REPROBASE_ENDPOINT (the capsule API URL shown next to it).
+image: node:24
+
+definitions:
+  steps:
+    - step: &reprobase-capsules
+        name: Reprobase capsules
+        script:
+          # Install the app the adapter runs, if it has dependencies.
+          - if [ -f package-lock.json ]; then npm ci --ignore-scripts; fi
+          - node .reprobase/reprobase.mjs run --all
+
+pipelines:
+  # Every push to a pull request reruns its capsules on that exact commit.
+  pull-requests:
+    '**':
+      - step: *reprobase-capsules
+  # Rerun on demand: Pipelines → Run pipeline → reprobase-capsules, on the pull request's branch.
+  custom:
+    reprobase-capsules:
+      - step: *reprobase-capsules

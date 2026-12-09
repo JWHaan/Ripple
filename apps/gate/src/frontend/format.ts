@@ -1,4 +1,5 @@
 import type { Severity, SignoffRequirement, SpaceKey, SurfaceKind } from '@ripple/contracts';
+import type { CapsuleCheckState } from '../capsule-gate.ts';
 import type { GateState, SignoffRecord } from '../types.ts';
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger' | 'ok' | 'accent';
@@ -11,6 +12,15 @@ export const STATE_LABEL: Record<GateState, { readonly label: string; readonly t
   SIGNOFF_REQUIRED: { label: 'Sign-off required', tone: 'warn' },
   CLEARED: { label: 'Cleared', tone: 'ok' },
   RISK_ACCEPTED: { label: 'Risk accepted', tone: 'accent' },
+};
+
+export const CAPSULE_STATE_LABEL: Record<CapsuleCheckState, { readonly label: string; readonly tone: Tone }> = {
+  NO_CAPSULES: { label: 'No capsules', tone: 'neutral' },
+  CAPSULE_HARNESS_CHANGED: { label: 'Harness changed', tone: 'danger' },
+  CAPSULE_RUN_PENDING: { label: 'Waiting for run', tone: 'info' },
+  CAPSULE_FAILING: { label: 'Capsule failing', tone: 'danger' },
+  CAPSULE_UNVERIFIABLE: { label: 'Unverified', tone: 'danger' },
+  CAPSULES_PASSING: { label: 'Capsules pass', tone: 'ok' },
 };
 
 export const SEVERITY_TONE: Record<Severity, Tone> = {

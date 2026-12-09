@@ -7,14 +7,18 @@
  *   PASSED      the gate applied and is satisfied
  *   FAILED      the gate applies and is not satisfied (or its state cannot be established)
  *   INELIGIBLE  the gate does not apply to this pull request; merging is not blocked
+ *
+ * Reprobase capsules (capsule-gate.ts) are a second check on the same head: once a branch pins a
+ * capsule, the commit must also pass it on its own Pipelines run. Both must let the commit through.
  */
-import { analysisKeyString, verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
+import { analysisKeyString, errorMessage, verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
+import { combineOutcomes, evaluateCapsules, type CapsuleCheck } from './capsule-gate.ts';
 import { appendAudit, auditDecisions, evaluateHead } from './intake.ts';
 import { prRefFromEvent } from './pr-hook.ts';
 import { signoffAttested, exceptionAttested } from './seals.ts';
 import type { GateDeps } from './ports.ts';
 import { approvalsOf, outstandingSpaceKeys, satisfied, signerUnauthorized } from './state.ts';
-import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse } from './types.ts';
+import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse, PullRequestSnapshot } from './types.ts';
 
 export type MergeCheckStatus = 'PASSED' | 'FAILED' | 'INELIGIBLE';
 
@@ -33,6 +37,8 @@ export interface MergeCheckOutcome {
   /** null when no record could be established (malformed event, Bitbucket down, PR not open, not paired). */
   readonly state: GateState | null;
   readonly message: string;
+  /** Reprobase capsules for this head; absent where no record could be established. */
+  readonly capsules?: CapsuleCheck;
 }
 
 type Pending = Extract<GateRecord, { state: 'SIGNOFF_REQUIRED' }>;
@@ -157,7 +163,7 @@ export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent)
     case 'NOT_PAIRED':
       return { status: 'FAILED', state: null, message: intake.message };
     case 'EVALUATED': {
-      const outcome = decide(intake.record, deps.verifyKeys, { ...intake.snapshot.ref, headSha: intake.snapshot.headSha });
+      const outcome = await withCapsules(deps, intake.snapshot, intake.record, decide(intake.record, deps.verifyKeys, { ...intake.snapshot.ref, headSha: intake.snapshot.headSha }));
       // What lets a commit through is on record by then, even if the call that stored it died first.
       if (outcome.status === 'PASSED') await auditDecisions(deps, intake.record);
       await appendAudit(deps, intake.record.key, {
@@ -169,6 +175,28 @@ export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent)
       return outcome;
     }
   }
+}
+
+/**
+ * Adds the Reprobase capsule check: both must let the commit through. A capsule check that throws
+ * blocks, as every other failure to establish state does.
+ */
+export async function withCapsules(deps: GateDeps, snapshot: PullRequestSnapshot, record: GateRecord, ripple: MergeCheckOutcome): Promise<MergeCheckOutcome> {
+  let capsules: CapsuleCheck;
+  try {
+    capsules = await evaluateCapsules(deps.capsules, snapshot, record);
+  } catch (cause) {
+    capsules = {
+      state: 'CAPSULE_UNVERIFIABLE',
+      status: 'FAILED',
+      message: `BLOCKED: CAPSULE_UNVERIFIABLE: Gate could not establish the capsule result: ${errorMessage(cause)}`,
+      headSha: snapshot.headSha,
+      capsules: [],
+      run: null,
+      harnessFiles: [],
+    };
+  }
+  return { ...combineOutcomes(ripple, capsules), capsules };
 }
 
 /** Forge only understands success / failure: INELIGIBLE does not block the merge. */

@@ -16,6 +16,7 @@ import { depsFor } from '../pairing.ts';
 import type { BrainClient, GateDeps } from '../ports.ts';
 import type { PairingRecord } from '../types.ts';
 import { bitbucket } from './bitbucket.ts';
+import { capsulePort } from './capsules.ts';
 import { pairingStore, store } from './store.ts';
 
 export type LoadedGate = { readonly kind: 'UNPAIRED' } | { readonly kind: 'PAIRED'; readonly deps: GateDeps };
@@ -43,6 +44,7 @@ export async function loadGate(): Promise<LoadedGate> {
         store,
         pairings: pairingStore,
         bitbucket,
+        capsules: capsulePort(bitbucket),
         now: () => new Date(),
         newId: randomUUID,
         brainFor: brainClient,
