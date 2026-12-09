@@ -1,0 +1,22 @@
+{
+  "name": "@ripple/store",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ledgerly Pay: the Break the store checkout. A simulated, deterministic payment flow with five triggers and three planted bugs, exposed to Reprobase as a StoreRunner.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./checkout": {
+      "types": "./src/checkout.ts",
+      "default": "./src/checkout.ts"
+    }
+  },
+  "dependencies": {
+    "@ripple/capsule": "0.1.0",
+    "@ripple/contracts": "1.0.0",
+    "@ripple/demo-saas": "0.1.0"
+  }
+}

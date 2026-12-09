@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKey } from '@ripple/contracts';
-import { APPROVAL_QUORUM, APPROVE_DOUBLE_CLICK, CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, generatePopulation, LEGACY_APPROVAL_CHAIN, PARALLEL_APPROVALS, SCIM_DEPROVISIONED_APPROVER, SESSION_EXPIRED, SSO_ENFORCED, TRIGGERS, type BugId } from '@ripple/demo-saas';
-import type { CustomerState } from '@ripple/capsule';
+import { CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, generatePopulation, TRIGGERS, type BugId } from '@ripple/demo-saas';
+import { OFFLINE_PAYMENTS, STORE_TRIGGERS, storeCustomer, triggerId } from '@ripple/store';
 import { panelView, runCapsuleJob, startReproduce } from './capsules.ts';
-import { builderView, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, runAndEscalate, runScenario, seedDemo, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
+import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, runAndEscalate, runScenario, seedDemo, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore, type FakeJira } from './testing/capsule-fakes.ts';
 import type { BuilderState, DemoLabView } from './ui-contract.ts';
 
@@ -53,6 +53,7 @@ function harness(randomValue = 0.4242): Lab {
       lab,
       jira,
       store: demoStore(),
+      checkout: demoCheckout,
       mode: 'DEMO_LAB',
       random: () => randomValue,
     },
@@ -202,13 +203,11 @@ for (const bug of ['bug1', 'bug2', 'bug3'] as const) {
 }
 
 const population = generatePopulation();
-const value = (state: CustomerState, id: string): unknown => state.conditions.find((condition) => condition.id === id)?.value;
-/** A store customer with bug 3's hidden setup and none of bug 1's. */
-const bug3Customer = population.find((tenant) => {
-  const state = exportState(tenant);
-  const bug1 = [SSO_ENFORCED, LEGACY_APPROVAL_CHAIN, SCIM_DEPROVISIONED_APPROVER].every((id) => value(state, id) === true);
-  return !bug1 && value(state, LEGACY_APPROVAL_CHAIN) !== true && value(state, PARALLEL_APPROVALS) === true && value(state, APPROVAL_QUORUM) === 'two';
-});
+/** A Ledgerly Pay customer with offline payments on: a double click while the wifi drops charges them twice. */
+const payCustomer = population.find((tenant) => storeCustomer(tenant).flags.offline_queue);
+const offlineCustomers = population.filter((tenant) => storeCustomer(tenant).flags.offline_queue).length;
+const DOUBLE = triggerId('double_click_pay');
+const WIFI = triggerId('wifi_drop_at_payment');
 const plainText = (doc: unknown): string => JSON.stringify(doc);
 
 test('a failing builder run on 1.4 escalates by itself, once, with the stripped differences', async () => {
@@ -256,28 +255,29 @@ test('the store view lists customers and the simulated trigger menu', async () =
   const h = harness();
   const view = await storeView(h.deps);
   assert.equal(view.customers.length, 200);
-  assert.deepEqual(view.triggers.map((option) => option.id), TRIGGERS.map((def) => def.id));
+  assert.deepEqual(view.triggers.map((option) => option.id), STORE_TRIGGERS.map((option) => option.id));
+  assert.ok(view.customers.every((customer) => customer.checkout !== undefined), 'each customer carries its checkout');
   assert.deepEqual(view.builds, ['1.4', '1.5']);
 });
 
 test('a failing store order escalates to an issue linked to that customer, storing ids only', async () => {
   const h = harness();
-  assert.ok(bug3Customer !== undefined);
+  assert.ok(payCustomer !== undefined);
   assert.match((await placeOrder(h.deps, { customer: 't_999', triggers: [], projectKey: 'SUP' }, JUDGE)).message, /does not know/);
-  assert.match((await placeOrder(h.deps, { customer: bug3Customer.id, triggers: ['trigger:wifi_drop'], projectKey: 'SUP' }, JUDGE)).message, /does not know/);
-  const quiet = await placeOrder(h.deps, { customer: bug3Customer.id, triggers: [SESSION_EXPIRED], projectKey: 'SUP' }, JUDGE);
+  assert.match((await placeOrder(h.deps, { customer: payCustomer.id, triggers: ['trigger:approve_double_click'], projectKey: 'SUP' }, JUDGE)).message, /does not know/);
+  const quiet = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [DOUBLE], projectKey: 'SUP' }, JUDGE);
   assert.equal(quiet.run?.ok, true);
   assert.equal(quiet.issueKey, null);
   assert.equal(h.jira.created.length, 0);
 
-  const order = await placeOrder(h.deps, { customer: bug3Customer.id, triggers: [SESSION_EXPIRED, APPROVE_DOUBLE_CLICK], projectKey: 'SUP' }, JUDGE);
+  const order = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [WIFI, DOUBLE], projectKey: 'SUP' }, JUDGE);
   assert.ok(order.ok, order.message);
   assert.equal(order.run?.ok, false);
   assert.ok(order.issueKey !== null);
   assert.equal(h.jira.created.length, 1);
   assert.match(plainText(h.jira.created[0]?.description), /Triggers, simulated \(2\)/);
   // Same customer, same triggers in any order: the same escalation.
-  const again = await placeOrder(h.deps, { customer: bug3Customer.id, triggers: [APPROVE_DOUBLE_CLICK, SESSION_EXPIRED], projectKey: 'SUP' }, JUDGE);
+  const again = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [DOUBLE, WIFI], projectKey: 'SUP' }, JUDGE);
   assert.equal(again.issueKey, order.issueKey);
   assert.equal(h.jira.created.length, 1);
 
@@ -286,7 +286,7 @@ test('a failing store order escalates to an issue linked to that customer, stori
   const stored = tenants[0];
   assert.ok(stored !== undefined && stored.kind === 'store');
   assert.deepEqual(Object.keys(stored).sort(), ['build', 'createdAt', 'createdBy', 'customer', 'id', 'kind', 'label', 'triggers']);
-  assert.deepEqual(stored.triggers, [APPROVE_DOUBLE_CLICK, SESSION_EXPIRED]);
+  assert.deepEqual(stored.triggers, [DOUBLE, WIFI].sort());
 
   const key = keyOf(order.issueKey);
   assert.equal((await panelView(h.deps.capsules, key)).status, 'READY');
@@ -296,11 +296,11 @@ test('a failing store order escalates to an issue linked to that customer, stori
   assert.equal(view.status, 'CAPSULE');
   if (view.status !== 'CAPSULE') return;
   assert.deepEqual(view.capsule.conditions.map((condition) => [condition.id, condition.kind]).sort(), [
-    [APPROVAL_QUORUM, 'setting'],
-    [PARALLEL_APPROVALS, 'flag'],
-    [APPROVE_DOUBLE_CLICK, 'trigger'],
+    [OFFLINE_PAYMENTS, 'flag'],
+    [WIFI, 'trigger'],
+    [DOUBLE, 'trigger'],
   ].sort());
-  assert.deepEqual(view.capsule.exposure, { matched: 11, scanned: 199 });
+  assert.deepEqual(view.capsule.exposure, { matched: offlineCustomers - 1, scanned: 199 });
   // Reruns go to the store: the fix is on 1.5.
   assert.deepEqual(view.capsule.builds, ['1.4', '1.5']);
 });
@@ -310,8 +310,8 @@ test('filed, escalated and seeded issues carry no customer personal data or secr
   await seedDemo(h.deps, 'SUP', JUDGE);
   await fileBug(h.deps, surprise(h.deps, 'bug1').state, 'SUP', JUDGE);
   await runAndEscalate(h.deps, surprise(h.deps, 'bug3').state, '1.4', 'SUP', JUDGE);
-  assert.ok(bug3Customer !== undefined);
-  const order = await placeOrder(h.deps, { customer: bug3Customer.id, triggers: [APPROVE_DOUBLE_CLICK], projectKey: 'SUP' }, JUDGE);
+  assert.ok(payCustomer !== undefined);
+  const order = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [DOUBLE, WIFI], projectKey: 'SUP' }, JUDGE);
   assert.ok(order.issueKey !== null);
   await startReproduce(h.deps.capsules, keyOf(order.issueKey), JUDGE);
   await drain(h);
@@ -322,7 +322,7 @@ test('filed, escalated and seeded issues carry no customer personal data or secr
       const esc = escalation(demo.bug, demo.seed);
       return [esc.failing, esc.baseline];
     }),
-    ...(bug3Customer === undefined ? [] : [bug3Customer]),
+    ...(payCustomer === undefined ? [] : [payCustomer]),
   ];
   for (const tenant of sides) {
     for (const user of tenant.records.users) raw.add(user.name).add(user.email);

@@ -7,7 +7,7 @@ import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripp
 import { BUILDER_MAX_SEED } from '@ripple/demo-saas';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { builderView, demoStore, fileBug, labView, placeOrder, resetDemo, runAndEscalate, seedDemo, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
+import { builderView, demoCheckout, demoStore, fileBug, labView, placeOrder, resetDemo, runAndEscalate, seedDemo, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
 import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
 import { demoLabSource } from '../demo-lab.ts';
 import { capsuleDepsFor, currentMode } from './capsule-store.ts';
@@ -40,7 +40,7 @@ const failed = (message: string): DemoLabResult => ({ ok: false, message, view: 
 
 async function deps(): Promise<DemoLabDeps> {
   const store = demoStore();
-  return { capsules: capsuleDepsFor(demoLabSource(demoLabStore, store)), lab: demoLabStore, jira: demoJira, store, mode: await currentMode(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
+  return { capsules: capsuleDepsFor(demoLabSource(demoLabStore, store)), lab: demoLabStore, jira: demoJira, store, checkout: demoCheckout, mode: await currentMode(), random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
 }
 
 async function act(context: unknown, name: string, run: (viewer: AccountId) => Promise<DemoLabResult>): Promise<DemoLabResult> {

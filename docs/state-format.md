@@ -97,7 +97,11 @@ A store with one scenario (placing an order) implements `StoreRunner` instead of
 It is a thin layer on top: `adapterOf(store)` turns it into a `StateAdapter`, and
 `reproduceFromStore` runs the whole pipeline from a customer id and the picked triggers. The types
 are in [`packages/capsule/src/store.ts`](../packages/capsule/src/store.ts). Ledgerly implements it in
-[`packages/demo-saas/src/store.ts`](../packages/demo-saas/src/store.ts) as the reference.
+[`packages/demo-saas/src/store.ts`](../packages/demo-saas/src/store.ts) as the reference. The Demo
+Lab's **Break the store** screen uses Ledgerly Pay,
+[`packages/store/src/runner.ts`](../packages/store/src/runner.ts): the same 200 customers paying
+their invoice, with simulated checkout triggers (wifi drop, double click, currency switch, expired
+coupon, slow card network) and three payment bugs fixed in 1.5.
 
 ```ts
 interface StoreRunner {

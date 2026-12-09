@@ -274,9 +274,17 @@ export interface BuilderRunResult {
 }
 
 /** What a "Break the store" screen shows: the customers, the trigger menu (all simulated), the builds. */
+/** A store customer's checkout, as the Break the store page draws it and runs it locally. */
+export interface StoreCheckout {
+  readonly currency: string;
+  readonly seats: number;
+  readonly flags: { readonly offline_queue: boolean; readonly multi_currency: boolean };
+  readonly invoice: { readonly number: string; readonly lines: readonly { readonly label: string; readonly usdCents: number }[] };
+}
+
 export interface StoreView {
   readonly scenario: string;
-  readonly customers: readonly { readonly id: string; readonly label: string; readonly plan: string }[];
+  readonly customers: readonly { readonly id: string; readonly label: string; readonly plan: string; readonly checkout?: StoreCheckout }[];
   readonly triggers: readonly { readonly id: string; readonly label: string }[];
   readonly builds: readonly string[];
 }

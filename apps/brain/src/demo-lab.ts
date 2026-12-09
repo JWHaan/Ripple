@@ -30,7 +30,6 @@ import {
   exportState,
   generatePopulation,
   ledgerlyAdapter,
-  ledgerlyStore,
   normaliseOverrides,
   RECORD_FIELDS,
   runBuilder,
@@ -39,10 +38,11 @@ import {
   type Escalation,
   type RawTenant,
 } from '@ripple/demo-saas';
+import { ledgerlyPayStore, storeCustomer } from '@ripple/store';
 import { adfBullets, adfDocument, adfParagraph, adfText } from './adf.ts';
 import { CAPSULE_JOB_STALE_MS, type CapsuleCase, type CapsuleDeps, type CapsuleSource } from './capsules.ts';
 import type { AdfBlock, AdfDocument } from './types.ts';
-import type { BuilderRun, BuilderRunResult, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, OrderResult, ReprobaseMode, StoreView } from './ui-contract.ts';
+import type { BuilderRun, BuilderRunResult, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, OrderResult, ReprobaseMode, StoreCheckout, StoreView } from './ui-contract.ts';
 
 interface DemoCase {
   readonly id: string;
@@ -134,8 +134,10 @@ export interface DemoLabDeps {
   readonly capsules: CapsuleDeps;
   readonly lab: DemoLabStore;
   readonly jira: DemoJira;
-  /** Where store orders run. Ledgerly until Track A's store lands. */
+  /** Where store orders run: Ledgerly Pay. */
   readonly store: StoreRunner;
+  /** The checkout details the Break the store page shows for a customer. */
+  readonly checkout?: (customer: string) => StoreCheckout | null;
   /** In Live mode the capsule panel reads the site's export, so new demo issues would not reproduce. */
   readonly mode: ReprobaseMode;
   /** In [0, 1). Only picks Surprise me seeds. */
@@ -167,11 +169,22 @@ function seededPopulation(): readonly CustomerState[] {
 }
 
 let store: StoreRunner | null = null;
-/** Ledgerly as the store, over the same seeded population. */
+/** Ledgerly Pay, Track A's checkout, as the store, over the same seeded population. */
 export function demoStore(): StoreRunner {
   rawPopulation ??= generatePopulation();
-  store ??= ledgerlyStore(rawPopulation);
+  store ??= ledgerlyPayStore(rawPopulation);
   return store;
+}
+
+let checkouts: ReadonlyMap<string, StoreCheckout> | null = null;
+/** What the Break the store page shows of a seeded customer: currency, seats, checkout settings and the invoice. */
+export function demoCheckout(customer: string): StoreCheckout | null {
+  rawPopulation ??= generatePopulation();
+  checkouts ??= new Map(rawPopulation.map((tenant) => {
+    const view = storeCustomer(tenant);
+    return [tenant.id, { currency: view.currency, seats: view.seats, flags: view.flags, invoice: view.invoice }];
+  }));
+  return checkouts.get(customer) ?? null;
 }
 
 /** Ledgerly's own scenarios run on Ledgerly; the store's one scenario runs on the store. */
@@ -464,7 +477,10 @@ export async function runAndEscalate(deps: DemoLabDeps, state: BuilderState, bui
 export async function storeView(deps: DemoLabDeps): Promise<StoreView> {
   return {
     scenario: deps.store.scenario.title,
-    customers: (await deps.store.customers()).map((customer) => ({ id: customer.id, label: customer.label, plan: customer.plan })),
+    customers: (await deps.store.customers()).map((customer) => {
+      const checkout = deps.checkout?.(customer.id) ?? null;
+      return checkout === null ? { id: customer.id, label: customer.label, plan: customer.plan } : { id: customer.id, label: customer.label, plan: customer.plan, checkout };
+    }),
     triggers: deps.store.triggers.map((option) => ({ id: option.id, label: option.label })),
     builds: deps.store.builds,
   };

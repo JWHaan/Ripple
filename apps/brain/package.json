@@ -11,6 +11,7 @@
     "@ripple/capsule": "0.1.0",
     "@ripple/contracts": "1.0.0",
     "@ripple/demo-saas": "0.1.0",
+    "@ripple/store": "0.1.0",
     "zod": "4.6.7"
   },
   "type": "module",

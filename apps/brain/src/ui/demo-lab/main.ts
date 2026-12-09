@@ -1,11 +1,13 @@
 /**
- * Reprobase Demo Lab (Jira global page): seed demo issues, build a customer, run it (a failure on
- * 1.4 escalates to a Jira issue by itself), reset.
+ * Reprobase Demo Lab (Jira global page). First Break the store (break.ts): pay a Ledgerly invoice
+ * with trouble mixed in, and a failure escalates to a Jira issue. Below it: seed prepared demo
+ * issues, build a customer in the Tenant Builder (a failure on 1.4 escalates by itself), reset.
  * Everything it shows comes from the resolver; no model writes any of it.
  */
 import { invoke, router } from '@forge/bridge';
 import type { BuilderConditionView, BuilderRun, BuilderState, BuilderView, DemoBug, DemoLabResolverApi, DemoLabResult, DemoLabView } from '../../ui-contract.ts';
 import { button, h, type Notice } from '../dom.ts';
+import { createBreakTheStore } from './break.ts';
 
 type Ready = Extract<DemoLabView, { readonly status: 'READY' }>;
 
@@ -46,16 +48,68 @@ let project = '';
 let notice: Notice | null = null;
 let busy = false;
 
+const store = createBreakTheStore({
+  project: () => project,
+  projectPicker: () => (lab !== null && lab.status === 'READY' ? projectPicker(lab, 'store-project') : h('p', { className: 'hint', text: 'Loading your Jira projects…' })),
+  live: () => lab !== null && lab.status === 'READY' && lab.mode === 'LIVE',
+  loadStore: () => call('getStore', {}),
+  placeOrder: (customer, triggers, projectKey) => call('placeOrder', { customer, triggers, projectKey }),
+  labChanged: (result) => {
+    lab = result.view;
+  },
+  openIssue: (url) => void router.open(url),
+  rerender: () => render(),
+});
+
+/** The element that had focus, by its data-key (or its text), so a re-render can give it back. */
+function focusKey(): string | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === document.body) return null;
+  return active.dataset['key'] ?? active.id ?? null;
+}
+
+function restoreFocus(key: string | null): void {
+  if (key === null || key === '') return;
+  const again = [...root.querySelectorAll<HTMLElement>('button, select')].find((el) => (el.dataset['key'] ?? el.id) === key);
+  if (again !== undefined && !(again instanceof HTMLButtonElement && again.disabled)) again.focus();
+}
+
 function render(): void {
-  const children: Node[] = [h('h1', { text: 'Reprobase Demo Lab' }), howTo()];
-  if (lab === null) children.push(h('p', { className: 'lede', text: 'Loading…', attrs: { role: 'status' } }));
-  else if (lab.status === 'UNAVAILABLE') children.push(h('section', { className: 'card' }, [h('h2', { text: 'Reprobase is unavailable' }), h('p', { text: lab.message }), button('Retry', () => void load(), 'secondary', busy)]));
-  else {
-    if (lab.mode === 'LIVE') children.push(liveBanner());
-    children.push(seedCard(lab), builderCard(lab));
-  }
-  if (notice !== null) children.push(h('p', { className: 'notice', text: notice.text, attrs: { role: 'status', 'data-tone': notice.tone } }));
-  root.replaceChildren(h('main', { className: 'page' }, children));
+  const focused = focusKey();
+  const log = root.querySelector('.log');
+  const atBottom = log === null || log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+
+  const more: Node[] = [howTo()];
+  if (lab === null) more.push(h('p', { className: 'lede', text: 'Loading…', attrs: { role: 'status' } }));
+  else if (lab.status === 'UNAVAILABLE') more.push(h('section', { className: 'card' }, [h('h2', { text: 'Reprobase is unavailable' }), h('p', { text: lab.message }), button('Retry', () => void load(), 'secondary', busy)]));
+  else more.push(seedCard(lab), builderCard(lab));
+  if (notice !== null) more.push(h('p', { className: 'notice', text: notice.text, attrs: { role: 'status', 'data-tone': notice.tone } }));
+
+  const top: Node[] = [
+    h('div', { className: 'intro' }, [
+      h('div', {}, [
+        h('h1', { text: 'Break the store' }),
+        h('p', {
+          className: 'lede',
+          text: 'Ledgerly is a demo invoicing app with 200 customers, each with their own hidden setup. Pick one, mix in some trouble and pay their invoice. If it breaks, the customer’s ticket lands in Jira, and Reprobase finds out why.',
+        }),
+      ]),
+    ]),
+  ];
+  if (lab !== null && lab.status === 'READY' && lab.mode === 'LIVE') top.push(liveBanner());
+  top.push(store.render());
+
+  root.replaceChildren(
+    h('div', { className: 'lab' }, [
+      h('header', { className: 'bar' }, [h('span', { className: 'brand', text: 'Reprobase · Demo Lab' }), store.steps()]),
+      h('main', { className: 'wrap' }, top),
+      h('main', { className: 'page more' }, more),
+    ]),
+  );
+
+  const after = root.querySelector('.log');
+  if (after !== null && atBottom) after.scrollTop = after.scrollHeight;
+  restoreFocus(focused);
 }
 
 /** In Live mode the capsule panel reads the customer's real state, so demo issues would only mislead. */
@@ -69,10 +123,10 @@ function liveBanner(): HTMLElement {
 
 function howTo(): HTMLElement {
   const steps = [
-    'Pick a project and press Seed demo. Reprobase opens four customer escalations there, each linked to its customer.',
-    'Open one and press Reproduce in the Reprobase capsule panel. It shrinks 25 to 45 differences from a healthy customer down to the 2 or 3 that cause the bug, proves each is needed, and counts the other customers exposed.',
+    'Break the store above: pick a customer, add trouble, press Pay. When it breaks, pick a project and the customer’s ticket is filed in Jira.',
+    'Open the ticket and press Reproduce in the Reprobase panel. It shrinks 15 to 30 differences from a healthy customer down to the 3 that cause the bug, proves each one is needed, and counts the other customers exposed.',
     'Press Run on 1.5: the capsule turns Fixed. Run on 1.4: Regressed.',
-    'In the Tenant Builder, change settings yourself or press Surprise me, run the scenario, and file it when it fails. Reproduce should find exactly the changes that matter.',
+    'Want more? Seed demo opens prepared tickets for Ledgerly’s approval and export bugs, and the Tenant Builder lets you build a customer setting by setting.',
   ];
   return h('section', { className: 'card howto', attrs: { 'aria-labelledby': 'howto' } }, [
     h('h2', { attrs: { id: 'howto' }, text: 'How to evaluate (about 3 minutes)' }),
@@ -81,8 +135,8 @@ function howTo(): HTMLElement {
   ]);
 }
 
-function projectPicker(current: Ready): HTMLElement {
-  const select = h('select', { attrs: { id: 'project', 'aria-describedby': 'project-hint' } }, [
+function projectPicker(current: Ready, id = 'project'): HTMLElement {
+  const select = h('select', { attrs: { id, 'aria-describedby': `${id}-hint` } }, [
     h('option', { text: 'Choose a project…', attrs: { value: '' } }),
     ...current.projects.map((option) => h('option', { text: `${option.name} (${option.key})`, attrs: { value: option.key } })),
   ]);
@@ -92,7 +146,7 @@ function projectPicker(current: Ready): HTMLElement {
     render();
   });
   const hint = current.projectsError ?? 'Demo issues are created as you, in a project where you can create issues.';
-  return h('div', { className: 'field' }, [h('label', { attrs: { for: 'project' }, text: 'Project' }), select, h('p', { className: 'hint', attrs: { id: 'project-hint' }, text: hint })]);
+  return h('div', { className: 'field' }, [h('label', { attrs: { for: id }, text: 'Project' }), select, h('p', { className: 'hint', attrs: { id: `${id}-hint` }, text: hint })]);
 }
 
 function seedCard(current: Ready): HTMLElement {
@@ -282,3 +336,4 @@ async function load(): Promise<void> {
 
 render();
 void load();
+void store.load();

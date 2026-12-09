@@ -287,7 +287,7 @@ modules:
       resolver:
         function: capsule-resolver-fn
 
-  # Reprobase Demo Lab (src/ui/demo-lab), built into dist/demo-lab: seed demo issues, the Tenant
+  # Reprobase Demo Lab (src/ui/demo-lab), built into dist/demo-lab: Break the store, seed demo issues, the Tenant
   # Builder, Surprise me and reset. Jira calls run as the viewer, so Jira's own permissions apply.
   jira:globalPage:
     - key: reprobase-demo-lab

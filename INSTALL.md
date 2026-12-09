@@ -12,6 +12,9 @@ The two apps have to be paired with each other before either one does anything (
 > **No setup at all?** Use the pre-configured sandbox described under
 > [Sandbox access](README.md#sandbox-access) in the README.
 
+> **Judging Reprobase?** You only need Jira. Skip Bitbucket and pairing and follow
+> [Reprobase: Jira only](#reprobase-jira-only-about-3-minutes) at the bottom of this page.
+
 ## Prerequisites
 
 - An Atlassian Cloud site with **Jira**, where you are a **Jira administrator**.
@@ -110,3 +113,36 @@ Optional, on the same Jira page under **Override settings**:
 | A Bitbucket settings page returns 403 | The workspace has IP allowlisting | Use an allowed network, or add your address in the workspace's access controls |
 
 More detail: [README](README.md) · [Agent interface](docs/agents.md)
+
+## Reprobase: Jira only (about 3 minutes)
+
+Reprobase runs entirely inside Ripple Brain. No Bitbucket workspace, no pairing, nothing to
+download or run locally.
+
+1. Install Ripple Brain on your Jira site (Step 1 above). You need permission to create issues in
+   at least one Jira project.
+2. In Jira, open **Apps → Reprobase Demo Lab**.
+3. **Break the store.** Pick a Ledgerly customer, tick some trouble (or press **Surprise me**, which
+   keeps the bug hidden until it happens) and press **Pay**. When the payment breaks, pick a
+   project and press **File in Jira**. The customer's ticket is created in that project.
+4. Press **Open … and press Reproduce**. In the Reprobase panel on the issue, press **Reproduce**.
+   Reprobase replays the customer, shrinks 15 to 30 differences from a healthy customer down to the
+   few that cause the bug, proves each one is needed, and counts how many other customers are
+   exposed.
+5. Press **Run on 1.5**: the same capsule passes on the fixed build. **Run on 1.4** fails again.
+6. Optional: **Break it another way** gives three different payment bugs (charged twice, wrong
+   total, stuck on Processing). **Seed demo** and the **Tenant Builder** further down the page cover
+   Ledgerly's approval and export bugs.
+
+Ledgerly is a simulated invoicing SaaS with 200 customers; every result comes from really running
+it, and no AI model decides any result.
+
+### Without a Jira site
+
+Developers can run the same Demo Lab against an in-memory Jira on their own machine (Node 24):
+
+```bash
+npm install
+npm run demo:preview   # then open http://localhost:5173/demo-lab/
+```
+
