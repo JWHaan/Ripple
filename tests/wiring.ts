@@ -12,6 +12,7 @@ import {
   inspectResponseSchema,
   ownerResponseSchema,
   pairProofResponseSchema,
+  rosterCheckResponseSchema,
   signedCall,
   signoffResponseSchema,
   simulateResponseSchema,
@@ -61,6 +62,7 @@ export function wire(gateKey: SigningKey = SHARED, brainKey: SigningKey = SHARED
     analyze: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, gateKey, gate.clock.now.getTime()),
     signoff: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.signoff, request, signoffResponseSchema, gateKey, gate.clock.now.getTime()),
     acceptRisk: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, gateKey, gate.clock.now.getTime()),
+    rosterCheck: (request) => signedCall(post, BRAIN_URL, BRAIN_ROUTES.rosterCheck, request, rosterCheckResponseSchema, gateKey, gate.clock.now.getTime()),
   });
   const gateDeps = { ...gate.deps, verifyKeys: [gateKey], signingKey: gateKey };
   brain.store.clock = gate.clock;

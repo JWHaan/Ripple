@@ -22,6 +22,7 @@ import {
 } from '@ripple/contracts';
 import { handleAcceptRisk, handleSignoff } from './decisions.ts';
 import { confirm, redeem, workspaceMatches } from './pairing.ts';
+import { handleRosterCheck } from './roster-check.ts';
 import type { BrainDeps } from './ports.ts';
 import { ANALYSIS_STUCK_MS, type AnalysisRecord } from './types.ts';
 
@@ -131,6 +132,8 @@ export async function handleBrainRequest(deps: BrainDeps, request: WebTriggerReq
         return await handleSignoff(deps, authenticated.value.body);
       case BRAIN_ROUTES.acceptRisk:
         return await handleAcceptRisk(deps, authenticated.value.body);
+      case BRAIN_ROUTES.rosterCheck:
+        return await handleRosterCheck(deps, authenticated.value.body);
       case BRAIN_ROUTES.pairConfirm:
         return await pairConfirm(deps, authenticated.value.body);
       default:

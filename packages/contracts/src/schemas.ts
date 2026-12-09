@@ -20,7 +20,7 @@ import {
 import { canonicalText } from './attest.ts';
 import { err, ok, type Result } from './result.ts';
 import { MAX_SIMULATED_DIFF_CHARS } from './mcp.ts';
-import type { InspectRequest, InspectResponse, OwnerRequest, OwnerResponse, SimulateRequest, SimulateResponse, CompleteVerdict, PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
+import type { RosterCheckRequest, RosterCheckResponse, InspectRequest, InspectResponse, OwnerRequest, OwnerResponse, SimulateRequest, SimulateResponse, CompleteVerdict, PairProofRequest, PairProofResponse, PairRequest, PairResponse, StatusRequest, StatusResponse, Decision, DecisionPushRequest, DecisionPushResponse, SignoffRequest, SignoffResponse } from './types.ts';
 import {
   CONTRACT_VERSION,
   MAX_APPROVALS,
@@ -28,7 +28,10 @@ import {
   MAX_EXCERPT_CHARS,
   MAX_FINDINGS,
   MAX_JUSTIFICATION_CHARS,
+  MAX_ROSTER_CHECK_NONCE_CHARS,
+  MAX_ROSTER_CHECK_SIGNERS,
   MIN_JUSTIFICATION_CHARS,
+  MIN_ROSTER_CHECK_NONCE_CHARS,
   type AcceptRiskRequest,
   type AcceptRiskResponse,
   type AnalysisKey,
@@ -247,6 +250,23 @@ export const acceptRiskResponseSchema: z.ZodType<AcceptRiskResponse> = z.discrim
   z.object({ ...keyed, outcome: z.literal('RECORDED'), ticket: riskTicket, created: z.boolean(), gateState: z.literal('SIGNOFF_REQUIRED') }),
   rejected,
 ]);
+
+const rosterCheckNonce = z.string().regex(/^[0-9A-Za-z_-]+$/).min(MIN_ROSTER_CHECK_NONCE_CHARS).max(MAX_ROSTER_CHECK_NONCE_CHARS);
+const rosterCheckSigner = { spaceKey, accountId };
+
+export const rosterCheckRequestSchema: z.ZodType<RosterCheckRequest> = z.object({
+  ...keyed,
+  nonce: rosterCheckNonce,
+  signers: z.array(z.object(rosterCheckSigner)).min(1).max(MAX_ROSTER_CHECK_SIGNERS),
+});
+
+export const rosterCheckResponseSchema: z.ZodType<RosterCheckResponse> = z.object({
+  ...keyed,
+  nonce: rosterCheckNonce,
+  checkedAt: isoTimestamp,
+  results: z.array(z.object({ ...rosterCheckSigner, status: z.enum(['MEMBER', 'REVOKED', 'UNVERIFIABLE']) })).max(MAX_ROSTER_CHECK_SIGNERS),
+  attestation,
+});
 
 export const decisionSchema: z.ZodType<Decision> = z.discriminatedUnion('type', [
   z.object({

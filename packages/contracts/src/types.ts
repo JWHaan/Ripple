@@ -265,6 +265,8 @@ export const BRAIN_ROUTES = {
   verdict: '/v1/verdict',
   signoff: '/v1/signoff',
   acceptRisk: '/v1/accept-risk',
+  /** RIPPLE-V3/V8: is each counted signer still on their space's live roster? Asked at merge time. */
+  rosterCheck: '/v1/roster-check',
   /** The only unsigned route: redeems a one-time pairing code. */
   pair: '/v1/pair',
   pairConfirm: '/v1/pair/confirm',
@@ -408,6 +410,48 @@ export type Decision =
       readonly decidedAt: IsoTimestamp;
       readonly attestation: Attestation;
     };
+
+// ---------------------------------------------------------------------------
+// Gate -> Brain: POST /v1/roster-check   (RIPPLE-V3 / V8, read-only)
+// ---------------------------------------------------------------------------
+
+/** Most sign-offs one commit can carry: every downstream space at its highest approval count. */
+export const MAX_ROSTER_CHECK_SIGNERS = MAX_DOWNSTREAM_SPACES * MAX_APPROVALS;
+export const MIN_ROSTER_CHECK_NONCE_CHARS = 16;
+export const MAX_ROSTER_CHECK_NONCE_CHARS = 64;
+
+export interface RosterCheckSigner {
+  readonly spaceKey: SpaceKey;
+  readonly accountId: AccountId;
+}
+
+/**
+ * MEMBER: on the space's live roster now. REVOKED: the live roster is verified and does not list
+ * them. UNVERIFIABLE: the live roster could not be resolved to VERIFIED, so membership is unknown.
+ */
+export type LiveRosterStatus = 'MEMBER' | 'REVOKED' | 'UNVERIFIABLE';
+
+export interface RosterCheckResult extends RosterCheckSigner {
+  readonly status: LiveRosterStatus;
+}
+
+export interface RosterCheckRequest {
+  readonly v: ContractVersion;
+  readonly key: AnalysisKey;
+  /** Fresh per merge check, and covered by the response's MAC, so no earlier answer can be replayed. */
+  readonly nonce: string;
+  readonly signers: readonly RosterCheckSigner[];
+}
+
+export interface RosterCheckResponse {
+  readonly v: ContractVersion;
+  readonly key: AnalysisKey;
+  readonly nonce: string;
+  readonly checkedAt: IsoTimestamp;
+  readonly results: readonly RosterCheckResult[];
+  /** HMAC over { type: 'ROSTER_CHECK', key, nonce, checkedAt, results } (attest.ts). */
+  readonly attestation: Attestation;
+}
 
 /** Gate -> Brain: POST /v1/signoff */
 export interface SignoffRequest {
@@ -644,6 +688,7 @@ export interface BrainApi {
   readonly [BRAIN_ROUTES.verdict]: { readonly request: VerdictQueryRequest; readonly response: VerdictQueryResponse };
   readonly [BRAIN_ROUTES.signoff]: { readonly request: SignoffRequest; readonly response: SignoffResponse };
   readonly [BRAIN_ROUTES.acceptRisk]: { readonly request: AcceptRiskRequest; readonly response: AcceptRiskResponse };
+  readonly [BRAIN_ROUTES.rosterCheck]: { readonly request: RosterCheckRequest; readonly response: RosterCheckResponse };
 }
 
 export interface GateApi {

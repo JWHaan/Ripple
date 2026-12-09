@@ -22,7 +22,7 @@ Files end in `.spec.ts` so that `npm test` (node:test) does not pick them up.
 | `policyId: 'POL_BILLING'` | `downstream_space: 'BILLING'`, a Jira space key |
 | `prId: 'PR_1'`, `rationale` | `pr_id: '7'`, `justification`. The brief's own spelling is tested to be `INVALID_INPUT` |
 | dependents by import | dependents by declared path in `ripple.yml` |
-| 7-day roster cache | feeds `estimated_signers` only. A signer must be on the roster attested with the commit **and** on the live roster resolved when they sign (else `SIGNER_REVOKED`, or `UNVERIFIABLE_DOWNSTREAM_OWNER` if it cannot be resolved) |
+| 7-day roster cache | feeds `estimated_signers` only. A signer must be on the roster attested with the commit **and** on the live roster resolved when they sign (else `SIGNER_REVOKED`, or `UNVERIFIABLE_DOWNSTREAM_OWNER` if it cannot be resolved), **and still on it at every merge check** (else `BLOCKED: SIGNER_REVOKED`; `BLOCKED: LIVE_ROSTER_UNAVAILABLE` if Brain cannot be asked) |
 
 ## Known gaps
 
@@ -35,7 +35,6 @@ fixed**; then make it an ordinary test and delete its row. Errors in its setup f
 | V2 | A private change in a contract file blocks (safe side) | nothing | design limit |
 | V4 | Signatures count again if the branch is forced back to the signed commit | push access | documented in the main README |
 | V7 | Racing events can leave the head pointer on an older commit until the next event or merge check. A merge is never permitted by it | bad timing | liveness |
-| V8 | A signature keeps counting after its signer leaves the team | nothing | policy decision |
 
 ## Accepted limits / trust boundary
 

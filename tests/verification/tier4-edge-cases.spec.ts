@@ -9,6 +9,7 @@ import { runAnalysisJob } from '../../apps/brain/src/worker.ts';
 import { handlePullRequestEvent } from '../../apps/gate/src/pr-hook.ts';
 import { TEST_PR } from '../../apps/gate/src/testing/fakes.ts';
 import { GATE_STORAGE, PENDING_STALE_MS, SLOW_RETRY_MS, type PrPointer } from '../../apps/gate/src/types.ts';
+import { toMergeCheckResponse, type MergeCheckOutcome } from '../../apps/gate/src/merge-check.ts';
 import { prEvent } from '../wiring.ts';
 import { FakeKvs, Scheduler } from './fake-kvs.ts';
 import { BILLING_DEV, BILLING_LEAD, BILLING_TEAM, PORTAL_LEAD, TOKEN_PAYLOAD_DIFF, USER_U, adfNodes, adfText, knownGap, keyFor, must, sha, signedWorld, world, type AdfNode, type World } from './harness.ts';
@@ -18,6 +19,7 @@ vi.mock('@forge/kvs', () => ({ kvs: { get: (key: string) => must(forge.kvs).get(
 const { store: forgeStore } = await import('../../apps/gate/src/forge/store.ts');
 
 const DAY = 86_400_000;
+const toMergeOutcome = (outcome: MergeCheckOutcome) => (toMergeCheckResponse(outcome).success ? 'MERGE_PERMITTED' : 'MERGE_BLOCKED');
 const advance = (w: World, ms: number) => void (w.gate.clock.now = new Date(w.gate.clock.now.getTime() + ms));
 afterEach(() => void vi.useRealTimers());
 
@@ -181,11 +183,70 @@ describe('4.2 rosters, and teams that change under way', () => {
     expect(await w.sign(BILLING_DEV, 'BILLING')).toBe('SIGNER_REVOKED');
   });
 
-  knownGap('RIPPLE-V8', 'a signature stops counting once its signer has left the team, at the latest 7 days on', async () => {
+  test('RIPPLE-V8: a signature stops counting the moment its signer leaves the team, and stays stopped', async () => {
     const w = await signedWorld();
     revoke(w);
+    const now = await w.check();
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    expect(now.message).toMatch(/^BLOCKED: SIGNER_REVOKED: Bea Billing \(BILLING\) signed off/);
     advance(w, 8 * DAY);
-    return (await w.merge()) === 'MERGE_BLOCKED';
+    expect(await w.merge(), 'eight days on').toBe('MERGE_BLOCKED');
+  });
+
+  test('RIPPLE-V3 at merge time: the live roster is asked at every check, not cached, so re-admission counts again', async () => {
+    const w = await signedWorld();
+    revoke(w);
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    w.brain.graph.members.set(BILLING_TEAM.teamAri, [BILLING_LEAD, BILLING_DEV, USER_U]);
+    expect(await w.merge(), 'back on the team, so the signature is backed again').toBe('MERGE_PERMITTED');
+    expect(w.log.filter((line) => line === 'POST /v1/roster-check -> 200').length, 'one live check per passing evaluation').toBe(3);
+  });
+
+  test('a revoked signer does not taint the next commit: current owners sign it and it merges', async () => {
+    const w = await signedWorld();
+    revoke(w);
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    await w.push(sha('b'));
+    expect(await w.sign(BILLING_DEV, 'BILLING'), 'the new analysis no longer lists them').toBe('NOT_ON_ROSTER');
+    expect(await w.sign(BILLING_LEAD, 'BILLING')).toBeNull();
+    expect(await w.sign(PORTAL_LEAD, 'PORTAL')).toBeNull();
+    expect(await w.merge()).toBe('MERGE_PERMITTED');
+  });
+
+  test('fail closed: a live roster that cannot be verified at merge time blocks a fully signed commit', async () => {
+    const w = await signedWorld();
+    w.brain.graph.failure = { kind: 'FAILED', message: 'HTTP 503' };
+    const outcome = await w.check();
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    expect(outcome.message).toMatch(/^BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER: /);
+    w.brain.graph.failure = null;
+    expect(await w.merge(), 'and recovers once the graph answers').toBe('MERGE_PERMITTED');
+  });
+
+  test('fail closed: a space that is no longer visible at merge time blocks', async () => {
+    const w = await signedWorld();
+    w.brain.spaces.failure = { kind: 'UNAVAILABLE', message: 'HTTP 502' };
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    expect((await w.check()).message).toMatch(/^BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER: /);
+  });
+
+  test('fail closed: if Brain cannot be reached at merge time, a fully signed commit stays blocked', async () => {
+    const w = await signedWorld();
+    const rosterCheck = w.gateDeps.brain.rosterCheck;
+    Object.assign(w.gateDeps.brain, { rosterCheck: async () => { throw new Error('connect ETIMEDOUT'); } });
+    const outcome = await w.check();
+    expect(toMergeOutcome(outcome)).toBe('MERGE_BLOCKED');
+    expect(outcome.message).toMatch(/^BLOCKED: LIVE_ROSTER_UNAVAILABLE: .*connect ETIMEDOUT/);
+    Object.assign(w.gateDeps.brain, { rosterCheck });
+    expect(await w.merge()).toBe('MERGE_PERMITTED');
+  });
+
+  test('a commit still waiting on sign-off is blocked without asking the live roster', async () => {
+    const w = await signedWorld();
+    expect(w.log.filter((line) => line === 'POST /v1/roster-check -> 200').length).toBe(1);
+    await w.push(sha('b'));
+    expect(await w.merge()).toBe('MERGE_BLOCKED');
+    expect(w.log.filter((line) => line === 'POST /v1/roster-check -> 200').length, 'a commit still waiting on sign-off is blocked without asking').toBe(1);
   });
 });
 

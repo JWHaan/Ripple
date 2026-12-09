@@ -48,6 +48,7 @@ const noBrain: BrainClient = {
   analyze: async () => err({ kind: 'UNREACHABLE', message: 'not wired' }),
   signoff: async () => err({ kind: 'UNREACHABLE', message: 'not wired' }),
   acceptRisk: async () => err({ kind: 'UNREACHABLE', message: 'not wired' }),
+  rosterCheck: async () => err({ kind: 'UNREACHABLE', message: 'not wired' }),
 };
 
 /**

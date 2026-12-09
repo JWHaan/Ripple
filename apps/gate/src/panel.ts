@@ -32,7 +32,7 @@ import { z } from 'zod';
 import { requestAcceptRisk, requestSignoff, type ActionError } from './actions.ts';
 import { workspaceFromContext } from './context.ts';
 import { appendAudit, evaluateHead } from './intake.ts';
-import { decide, withCapsules } from './merge-check.ts';
+import { decideLive, withCapsules } from './merge-check.ts';
 import type { GateDeps } from './ports.ts';
 import { outstandingSpaceKeys } from './state.ts';
 import {
@@ -126,7 +126,7 @@ async function load(deps: GateDeps, context: PanelContext): Promise<Loaded> {
 
   const { snapshot, record } = intake;
   const viewer = viewerContext(context.viewer, snapshot, record);
-  const outcome = await withCapsules(deps, snapshot, record, decide(record, deps.verifyKeys, { ...snapshot.ref, headSha: snapshot.headSha }));
+  const outcome = await withCapsules(deps, snapshot, record, await decideLive(deps, record, { ...snapshot.ref, headSha: snapshot.headSha }));
   const view: PanelView = {
     status: 'READY',
     headSha: snapshot.headSha,

@@ -8,6 +8,7 @@ import {
   BRAIN_ROUTES,
   acceptRiskResponseSchema,
   analyzeResponseSchema,
+  rosterCheckResponseSchema,
   signoffResponseSchema,
   signedCall,
   type HttpPost,
@@ -30,6 +31,7 @@ function brainClient(record: PairingRecord): BrainClient {
     analyze: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, key),
     signoff: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.signoff, request, signoffResponseSchema, key),
     acceptRisk: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, key),
+    rosterCheck: (request) => signedCall(post, brainUrl, BRAIN_ROUTES.rosterCheck, request, rosterCheckResponseSchema, key),
   };
 }
 
