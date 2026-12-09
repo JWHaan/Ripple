@@ -84,7 +84,7 @@ modules:
           title: Unified diff
           type: string
           required: true
-          description: "The complete, unedited output of: git diff --no-color --no-ext-diff --no-textconv --no-relative --full-index --find-renames -l1000 --diff-algorithm=default --ignore-submodules=none --src-prefix=a/ --dst-prefix=b/ origin/main...HEAD (after committing everything). Never a summary or an excerpt."
+          description: "Unedited output of: git diff --no-color --no-ext-diff --no-textconv --no-relative --full-index --find-renames -l1000 --diff-algorithm=default --ignore-submodules=none --src-prefix=a/ --dst-prefix=b/ origin/main...HEAD, all committed. No excerpts."
     - key: petition-consent
       name: Petition for consent
       function: petition-consent-fn
@@ -123,7 +123,7 @@ modules:
       name: Get capsule
       function: get-capsule-fn
       actionVerb: GET
-      description: The Reprobase capsule on a Jira issue - the minimal conditions that make one customer hit a bug, the proof that each is needed, how many other customers share them, its reruns, and a fix prompt. Personal data and secrets were removed before it was stored. Reads only.
+      description: The Reprobase capsule on a Jira issue - the minimal conditions that make one customer hit a bug, the proof that each is needed, how many other customers share them, its reruns and a fix prompt. Personal data and secrets are stripped. Reads only.
       inputs:
         issue_key:
           title: Issue key
