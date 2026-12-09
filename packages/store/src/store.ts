@@ -3,7 +3,7 @@
  * store and returns everything the store did (derived events) plus what the customer ended up
  * with. It is pure: no clock, no I/O, no randomness. Same inputs, same result, every time.
  *
- * The three planted bugs live here, each behind `build === 'buggy'`:
+ * The three planted bugs live here, each on build 'buggy' unless its fix is in `patched`:
  * - PAY-1 Charged twice. Payments queued while offline skip the double-click guard and get a
  *   fresh idempotency key per send, so two queued clicks become two charges.
  *   Needs: flag offline_queue, a network drop, and two Pay clicks inside it.
@@ -16,10 +16,27 @@
  */
 import { formatMoney, fromUsdCents } from './currency.ts';
 import { invoiceTotalUsdCents, type FlagName, type Tenant } from './customers.ts';
-import type { BugId, BuildVariant, CapturedEvent, EventValue, InputEvent, Observations, Outcome } from './types.ts';
+import { BUG_IDS, type BugId, type BuildVariant, type CapturedEvent, type EventValue, type InputEvent, type Observations, type Outcome } from './types.ts';
 
 /** Ledgerly's release names: 1.4 has the planted bugs, 1.5 fixes them. */
 export const BUILD_VERSIONS: Readonly<Record<BuildVariant, string>> = { buggy: '1.4', fixed: '1.5' };
+
+/**
+ * The build a store runs when fixes have shipped one at a time on top of 1.4: `1.4+PAY-1+PAY-3`.
+ * No fixes is plain 1.4. `parseBuild` reads either release name or a patched one.
+ */
+export function patchedBuild(patched: readonly BugId[]): string {
+  const fixes = BUG_IDS.filter((bug) => patched.includes(bug));
+  return [BUILD_VERSIONS.buggy, ...fixes].join('+');
+}
+
+export function parseBuild(build: string): { readonly variant: BuildVariant; readonly patched: readonly BugId[] } | null {
+  if (build === BUILD_VERSIONS.fixed) return { variant: 'fixed', patched: [] };
+  const [release, ...fixes] = build.split('+');
+  if (release !== BUILD_VERSIONS.buggy) return null;
+  if (fixes.some((fix) => !BUG_IDS.includes(fix as BugId)) || new Set(fixes).size !== fixes.length) return null;
+  return { variant: 'buggy', patched: fixes as BugId[] };
+}
 
 export const COUPONS: Readonly<Record<string, { readonly pct: number; readonly expired: boolean }>> = {
   WINTER25: { pct: 25, expired: false },
@@ -39,6 +56,8 @@ export const TIMING = {
 export interface ReplayContext {
   readonly tenant: Tenant;
   readonly build: BuildVariant;
+  /** Fixes shipped on top of 1.4 one at a time (Demo Lab: a fix proven by its capsule). */
+  readonly patched?: readonly BugId[];
 }
 
 export interface ReplayResult {
@@ -73,7 +92,11 @@ interface Draft {
 
 export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): ReplayResult {
   const { tenant, build } = ctx;
-  const buggy = build === 'buggy';
+  const patched = ctx.patched ?? [];
+  const has = (bug: BugId): boolean => build === 'buggy' && !patched.includes(bug);
+  const doubleCharge = has('PAY-1');
+  const reappliedCoupon = has('PAY-2');
+  const unsubscribedQueue = has('PAY-3');
   const totalUsd = invoiceTotalUsdCents(tenant);
   const invoice = tenant.invoice.number;
 
@@ -180,13 +203,13 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
         emit('state', 'offline: payment not sent', { shown: 'You are offline. Nothing was charged.' });
         return;
       }
-      if (!buggy && (payGuard || queue.length > 0)) {
+      if (!doubleCharge && (payGuard || queue.length > 0)) {
         emit('state', 'pay ignored: already queued', {});
         return;
       }
       payGuard = true;
-      const key = buggy ? `k${sendCount + queue.length + 1}` : `inv-${invoice}`;
-      queue.push({ key, amount: amountNow(), currency, subscribed: !buggy });
+      const key = doubleCharge ? `k${sendCount + queue.length + 1}` : `inv-${invoice}`;
+      queue.push({ key, amount: amountNow(), currency, subscribed: !unsubscribedQueue });
       screen = 'processing';
       emit('state', 'offline: payment queued', { queued: queue.length });
       return;
@@ -197,7 +220,7 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
     }
     payGuard = true;
     screen = 'processing';
-    const key = buggy ? `k${sendCount + 1}` : `inv-${invoice}`;
+    const key = doubleCharge ? `k${sendCount + 1}` : `inv-${invoice}`;
     send({ key, amount: amountNow(), currency, subscribed: true }, () => undefined);
   };
 
@@ -245,7 +268,7 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
       }
       const to = String(e.data['value'] ?? currency);
       currency = to;
-      if (buggy) appliedPct = lastCoupon?.pct ?? 0;
+      if (reappliedCoupon) appliedPct = lastCoupon?.pct ?? 0;
       emit('state', 'totals recomputed', { currency, pct: appliedPct });
     }
   };

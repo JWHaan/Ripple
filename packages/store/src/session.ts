@@ -10,13 +10,15 @@ import { FLAG_NAMES, type Tenant } from './customers.ts';
 import { REDACTION_RULESET, redactData } from './redact.ts';
 import { int, pick, rng, type Rng } from './rng.ts';
 import { BUILD_VERSIONS, replay } from './store.ts';
-import { FAULT_IDS, SESSION_SCHEMA, type BuildVariant, type EventValue, type FaultId, type InputEvent, type SessionRecording } from './types.ts';
+import { FAULT_IDS, SESSION_SCHEMA, type BugId, type BuildVariant, type EventValue, type FaultId, type InputEvent, type SessionRecording } from './types.ts';
 
 export interface SessionRequest {
   readonly tenant: Tenant;
   readonly faults: readonly FaultId[];
   readonly seed: number;
   readonly build: BuildVariant;
+  /** Fixes shipped on top of 1.4 (see ReplayContext). */
+  readonly patched?: readonly BugId[];
 }
 
 /** Total events in a recording land in this range, chosen by the seed. */
@@ -136,7 +138,7 @@ export function canonicalFaults(faults: readonly FaultId[]): FaultId[] {
 export function runSession(req: SessionRequest): SessionRecording {
   const tenant = req.tenant;
   const faults = canonicalFaults(req.faults);
-  const ctx = { tenant, build: req.build };
+  const ctx = { tenant, build: req.build, patched: req.patched ?? [] };
   const seed = req.seed >>> 0;
 
   // Derived events do not depend on noise, so size the noise from a dry run without it.
@@ -167,6 +169,6 @@ export function inputsOf(recording: SessionRecording): InputEvent[] {
 }
 
 /** Replay a list of inputs for a customer, under either build. */
-export function replayInputs(tenant: Tenant, inputs: readonly InputEvent[], build: BuildVariant) {
-  return replay(inputs, { tenant, build });
+export function replayInputs(tenant: Tenant, inputs: readonly InputEvent[], build: BuildVariant, patched: readonly BugId[] = []) {
+  return replay(inputs, { tenant, build, patched });
 }

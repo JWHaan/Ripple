@@ -3,6 +3,8 @@
  *
  *   /demo-lab/          the Demo Lab page (Break the store, seeded issues, Tenant Builder)
  *   /issue/<KEY>        a stand-in for the Jira issue: its description and the Reprobase panel
+ *   /v1/capsules/<id>   the capsule API `reprobase run` reads (token: rpb_preview)
+ *   /v1/demo/...        what `npm run demo:fix` uses to find a ticket's capsule and ship its fix
  *
  * The pages are the real ones. Their resolver calls run the real Demo Lab and capsule logic,
  * with in-memory storage and a fake Jira with one project (SUP). Reproduce jobs run in this
@@ -15,7 +17,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId } from '@ripple/contracts';
 import { linkTenant, panelView, rerunCapsule, runCapsuleJob, startReproduce, type CapsuleDeps } from '../../apps/brain/src/capsules.ts';
-import { builderView, demoCheckout, demoLabSource, demoStore, fileBug, labView, placeOrder, resetDemo, runAndEscalate, seedDemo, storeView, surprise, type DemoLabDeps } from '../../apps/brain/src/demo-lab.ts';
+import { builderView, demoCheckout, demoLabSource, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, storeView, surprise, type DemoLabDeps } from '../../apps/brain/src/demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore } from '../../apps/brain/src/testing/capsule-fakes.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -50,7 +52,10 @@ const previewJira = {
     return created.ok ? ok({ ...created.value, url: `/issue/${created.value.issueKey}` }) : created;
   },
 };
-const deps: DemoLabDeps = { capsules, lab, jira: previewJira, store, checkout: demoCheckout, mode: 'DEMO_LAB', random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
+/** The token `npm run demo:fix` hands the reprobase CLI. Only this local server accepts it. */
+export const PREVIEW_TOKEN = 'rpb_preview';
+const fixCommand = (issueKey: string): string => `npm run demo:fix -- ${issueKey}`;
+const deps: DemoLabDeps = { capsules, lab, jira: previewJira, store, checkout: demoCheckout, fixCommand, mode: 'DEMO_LAB', random: () => randomInt(0, 2 ** 31) / 2 ** 31 };
 
 type Handler = (payload: Record<string, unknown>, issue: string | null) => Promise<unknown>;
 const issueKey = (issue: string | null) => (issue === null ? null : parseJiraIssueKey(issue));
@@ -66,9 +71,17 @@ const handlers: Record<string, Record<string, Handler>> = {
     fileBug: (p) => fileBug(deps, p['state'] as never, String(p['projectKey'] ?? ''), viewer),
     getStore: () => storeView(deps),
     placeOrder: (p) => placeOrder(deps, { customer: String(p['customer']), triggers: (p['triggers'] as string[]) ?? [], projectKey: String(p['projectKey'] ?? '') }, viewer),
+    shipFix: (p) => shipFix(deps, String(p['issueKey'] ?? ''), 'page'),
+    resetStore: () => resetStore(deps),
   },
   capsule: {
-    getCapsule: (_p, issue) => panelView(capsules, issueKey(issue)),
+    getCapsule: async (_p, issue) => {
+      // Here the hand-off command is the one that works on this machine: npm run demo:fix.
+      const view = await panelView(capsules, issueKey(issue));
+      const capsule = (view as { capsule?: { cliCommand?: string } | null }).capsule;
+      if (issue !== null && capsule !== null && capsule !== undefined && typeof capsule.cliCommand === 'string') capsule.cliCommand = fixCommand(issue);
+      return view;
+    },
     linkTenant: (p, issue) => linkTenant(capsules, issueKey(issue), String(p['tenantId']), viewer),
     reproduce: (_p, issue) => startReproduce(capsules, issueKey(issue), viewer),
     rerun: (p, issue) => rerunCapsule(capsules, issueKey(issue), String(p['build'])),
@@ -133,8 +146,36 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return JSON.parse(body || '{}') as Record<string, unknown>;
 }
 
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+/** The capsule API (what `reprobase run` reads) and the two calls `npm run demo:fix` makes. */
+async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  if (req.headers['authorization'] !== `Bearer ${PREVIEW_TOKEN}`) return json(res, 401, { v: 1, error: { code: 'UNAUTHORIZED', message: `Use the preview token ${PREVIEW_TOKEN}.` } });
+  const capsuleId = /^\/v1\/capsules\/(cap_[0-9a-f]{16})$/.exec(path)?.[1];
+  if (capsuleId !== undefined && req.method === 'GET') {
+    const capsule = await capsules.store.findCapsule(capsuleId);
+    return capsule === null ? json(res, 404, { v: 1, error: { code: 'NOT_FOUND', message: 'No such capsule.' } }) : json(res, 200, { v: 1, capsule });
+  }
+  const ticket = /^\/v1\/demo\/tickets\/([A-Z][A-Z0-9]*-\d+)$/.exec(path)?.[1];
+  if (ticket !== undefined && req.method === 'GET') {
+    const key = parseJiraIssueKey(ticket);
+    const capsule = key === null ? null : await capsules.store.getCapsule(key);
+    return json(res, 200, { issueKey: ticket, capsuleId: capsule?.id ?? null });
+  }
+  if (path === '/v1/demo/ship' && req.method === 'POST') {
+    const body = await readJson(req);
+    const result = await shipFix(deps, String(body['issueKey'] ?? ''), 'terminal');
+    return json(res, result.ok ? 200 : 409, { ok: result.ok, message: result.message, build: result.store?.live.build ?? null });
+  }
+  return json(res, 404, { v: 1, error: { code: 'NOT_FOUND', message: 'No such route.' } });
+}
+
 async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
+  if (url.pathname.startsWith('/v1/')) return api(req, res, url.pathname.replace(/\/+$/, ''));
   if (req.method === 'POST' && url.pathname === '/invoke') {
     const call = await readJson(req);
     const handler = handlers[String(call['page'])]?.[String(call['method'])];

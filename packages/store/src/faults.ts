@@ -39,10 +39,10 @@ export function bugInfo(id: BugId): BugInfo {
 
 /**
  * What the buggy build will do with this mix for this customer, without running it, primary bug
- * first (the same order as the oracle). The page uses it for the "this mix will trigger" hint;
+ * first (the same order as the oracle), with any shipped fixes (`patched`) taken out. The page uses it for the "this mix will trigger" hint;
  * tests hold it equal to what replay does for every customer and every mix.
  */
-export function predict(tenant: Tenant, faults: readonly FaultId[]): readonly BugId[] {
+export function predict(tenant: Tenant, faults: readonly FaultId[], patched: readonly BugId[] = []): readonly BugId[] {
   const has = (f: FaultId): boolean => faults.includes(f);
   const queued = tenant.flags.offline_queue && has('wifi_drop_at_payment');
   const charged = !has('wifi_drop_at_payment') || tenant.flags.offline_queue;
@@ -51,7 +51,8 @@ export function predict(tenant: Tenant, faults: readonly FaultId[]): readonly Bu
   if (queued && has('double_click_pay') && !has('slow_card_network')) bugs.push('PAY-1');
   if (charged && tenant.flags.multi_currency && has('expired_coupon') && has('currency_switch')) bugs.push('PAY-2');
   if (queued && has('slow_card_network')) bugs.push('PAY-3');
-  return bugs;
+  // A shipped fix takes its bug away and changes nothing else (store.test.ts holds this).
+  return bugs.filter((bug) => !patched.includes(bug));
 }
 
 /** Why a mix that would break someone else does not break this customer, for the result card. */

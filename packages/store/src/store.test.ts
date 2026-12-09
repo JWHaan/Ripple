@@ -5,6 +5,7 @@ import { generatePopulation } from '@ripple/demo-saas';
 import type { Tenant } from './customers.ts';
 import { storeCustomer } from './runner.ts';
 import { EVENT_COUNT, inputsOf, replayInputs, runSession } from './session.ts';
+import { parseBuild, patchedBuild } from './store.ts';
 import { FAULT_IDS, type BugId, type FaultId, type InputEvent, type SessionRecording } from './types.ts';
 
 const TENANTS: readonly Tenant[] = generatePopulation().map(storeCustomer);
@@ -33,6 +34,28 @@ test('every mix, every customer: the buggy build does exactly what predict says,
       assert.deepEqual(fixed.outcome.bugs, [], `fixed build broke for ${tenant.id} ${faults.join('+')}`);
     }
   }
+});
+
+test('every shipped fix takes exactly its own bug away, for every customer, mix and set of fixes', () => {
+  const sets: BugId[][] = [['PAY-1'], ['PAY-2'], ['PAY-3'], ['PAY-1', 'PAY-2'], ['PAY-1', 'PAY-3'], ['PAY-2', 'PAY-3'], ['PAY-1', 'PAY-2', 'PAY-3']];
+  for (const tenant of TENANTS) {
+    for (const faults of ALL_MIXES) {
+      for (const patched of sets) {
+        const rec = runSession({ tenant, faults, seed: 31, build: 'buggy', patched });
+        assert.deepEqual(rec.outcome.bugs, predict(tenant, faults, patched), `${tenant.id} ${faults.join('+')} patched ${patched.join('+')}`);
+      }
+    }
+  }
+});
+
+test('patched builds are named and read back', () => {
+  assert.equal(patchedBuild([]), '1.4');
+  assert.equal(patchedBuild(['PAY-3', 'PAY-1']), '1.4+PAY-1+PAY-3');
+  assert.deepEqual(parseBuild('1.4+PAY-1+PAY-3'), { variant: 'buggy', patched: ['PAY-1', 'PAY-3'] });
+  assert.deepEqual(parseBuild('1.5'), { variant: 'fixed', patched: [] });
+  assert.equal(parseBuild('1.4+PAY-9'), null);
+  assert.equal(parseBuild('1.4+PAY-1+PAY-1'), null);
+  assert.equal(parseBuild('2.0'), null);
 });
 
 test('no single fault breaks anything on its own, for any customer', () => {

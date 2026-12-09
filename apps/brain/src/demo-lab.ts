@@ -38,11 +38,11 @@ import {
   type Escalation,
   type RawTenant,
 } from '@ripple/demo-saas';
-import { ledgerlyPayStore, storeCustomer } from '@ripple/store';
+import { BUILD_VERSIONS, bugInfo as storeBugInfo, bugOfFailure, ledgerlyPayStore, patchedBuild, storeCustomer, type BugId as BugIdOfStore } from '@ripple/store';
 import { adfBullets, adfDocument, adfParagraph, adfText } from './adf.ts';
 import { CAPSULE_JOB_STALE_MS, type CapsuleCase, type CapsuleDeps, type CapsuleSource } from './capsules.ts';
 import type { AdfBlock, AdfDocument } from './types.ts';
-import type { BuilderRun, BuilderRunResult, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, OrderResult, ReprobaseMode, StoreCheckout, StoreView } from './ui-contract.ts';
+import type { BuilderRun, BuilderRunResult, BuilderState, BuilderView, CapsuleTenantOption, DemoIssueView, DemoLabResult, DemoLabView, DemoProject, OrderResult, ReprobaseMode, StoreCheckout, StoreResult, StoreTicketView, StoreView } from './ui-contract.ts';
 
 interface DemoCase {
   readonly id: string;
@@ -66,7 +66,16 @@ export const DEMO_LAB_STORAGE = {
   issue: (issueKey: string) => `demolab:issue:${issueKey}`,
   issuePrefix: 'demolab:issue:',
   seed: (projectKey: string) => `demolab:seed:${projectKey}`,
+  shipped: 'demolab:shipped',
 } as const;
+
+/** A store fix shipped on top of 1.4: the same trouble stops breaking until the store is reset. */
+export interface ShippedFix {
+  readonly bug: BugIdOfStore;
+  readonly issueKey: string;
+  readonly via: 'terminal' | 'page';
+  readonly at: string;
+}
 
 /** A customer made in the Tenant Builder: a healthy Ledgerly customer plus the judge's changes. */
 export interface BuiltTenant {
@@ -115,6 +124,9 @@ export interface DemoLabStore {
   /** True for the first caller only. */
   claimSeed(projectKey: string, by: AccountId): Promise<boolean>;
   releaseSeed(projectKey: string): Promise<void>;
+  /** Fixes shipped to the store since the last reset, oldest first. */
+  getShipped(): Promise<readonly ShippedFix[]>;
+  putShipped(fixes: readonly ShippedFix[]): Promise<void>;
 }
 
 export interface NewIssue {
@@ -138,6 +150,8 @@ export interface DemoLabDeps {
   readonly store: StoreRunner;
   /** The checkout details the Break the store page shows for a customer. */
   readonly checkout?: (customer: string) => StoreCheckout | null;
+  /** Local preview only: the terminal command that reruns a ticket's capsule and ships the fix. */
+  readonly fixCommand?: (issueKey: string) => string;
   /** In Live mode the capsule panel reads the site's export, so new demo issues would not reproduce. */
   readonly mode: ReprobaseMode;
   /** In [0, 1). Only picks Surprise me seeds. */
@@ -366,8 +380,11 @@ export async function resetDemo(deps: DemoLabDeps): Promise<DemoLabResult> {
     await deps.capsules.store.clearRun(issue.issueKey);
     cleared += 1;
   }
+  const shipped = (await deps.lab.getShipped()).length;
+  await deps.lab.putShipped([]);
   const tail = running === 0 ? '' : ` ${running} still running ${running === 1 ? 'was' : 'were'} left alone.`;
-  return answer(deps, true, `Reset ${cleared} demo issue${cleared === 1 ? '' : 's'} to ready.${tail}`);
+  const fixes = shipped === 0 ? '' : ` The store is back on ${BUILD_VERSIONS.buggy}: ${shipped} shipped fix${shipped === 1 ? ' was' : 'es were'} taken out.`;
+  return answer(deps, true, `Reset ${cleared} demo issue${cleared === 1 ? '' : 's'} to ready.${fixes}${tail}`);
 }
 
 // --- the Tenant Builder --------------------------------------------------------------------------
@@ -473,8 +490,42 @@ export async function runAndEscalate(deps: DemoLabDeps, state: BuilderState, bui
 
 // --- the store -----------------------------------------------------------------------------------
 
-/** What Track A's "Break the store" screen needs: customers, the trigger menu, the builds. */
+/** The build the store runs now: 1.4 plus every fix shipped since the last reset. */
+export async function liveBuild(deps: DemoLabDeps): Promise<string> {
+  return patchedBuild((await deps.lab.getShipped()).map((fix) => fix.bug));
+}
+
+/** The planted bug a store order hits on plain 1.4, from its stored customer and triggers. */
+async function storeBugOf(deps: DemoLabDeps, tenant: StoreTenant): Promise<BugIdOfStore | null> {
+  const state = await deps.store.snapshot(tenant.customer, tenant.triggers);
+  if (state === null) return null;
+  const outcome = await deps.store.run(state, BUILD_VERSIONS.buggy);
+  return outcome.ok ? null : bugOfFailure(outcome.failure.errorClass);
+}
+
+async function storeTickets(deps: DemoLabDeps, shipped: readonly ShippedFix[]): Promise<StoreTicketView[]> {
+  const issues = (await deps.lab.listIssues()).filter((issue) => issue.source === 'store').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const tickets: StoreTicketView[] = [];
+  for (const issue of issues) {
+    const tenant = await deps.lab.getTenant(issue.tenantId);
+    const bug = tenant !== null && isStoreTenant(tenant) ? await storeBugOf(deps, tenant) : null;
+    const capsule = await deps.capsules.store.getCapsule(issue.issueKey);
+    tickets.push({
+      issueKey: issue.issueKey,
+      url: issue.url,
+      bug,
+      title: bug === null ? issue.summary : storeBugInfo(bug).title,
+      capsuleId: capsule?.id ?? null,
+      shipped: bug !== null && shipped.some((fix) => fix.bug === bug),
+      fixCommand: deps.fixCommand?.(issue.issueKey) ?? null,
+    });
+  }
+  return tickets;
+}
+
+/** What Track A's "Break the store" screen needs: customers, the trigger menu, the builds, what is live. */
 export async function storeView(deps: DemoLabDeps): Promise<StoreView> {
+  const shipped = await deps.lab.getShipped();
   return {
     scenario: deps.store.scenario.title,
     customers: (await deps.store.customers()).map((customer) => {
@@ -483,11 +534,48 @@ export async function storeView(deps: DemoLabDeps): Promise<StoreView> {
     }),
     triggers: deps.store.triggers.map((option) => ({ id: option.id, label: option.label })),
     builds: deps.store.builds,
+    live: { build: patchedBuild(shipped.map((fix) => fix.bug)), fixes: shipped.map((fix) => ({ bug: fix.bug, title: storeBugInfo(fix.bug).title, issueKey: fix.issueKey, via: fix.via, at: fix.at })) },
+    tickets: await storeTickets(deps, shipped),
   };
 }
 
+async function storeAnswer(deps: DemoLabDeps, ok: boolean, message: string): Promise<StoreResult> {
+  return { ok, message, store: await storeView(deps) };
+}
+
 /**
- * Places an order as a store customer with the picked triggers, on the customers' build. A failure
+ * Ships the fix for a ticket filed from the store. Only once the ticket has a capsule and that
+ * capsule passes on 1.5: the fix is proven by the customer's own minimal failure, never assumed.
+ * From then on the store runs with it, so the same trouble stops breaking, until a reset.
+ */
+export async function shipFix(deps: DemoLabDeps, issueKey: string, via: ShippedFix['via']): Promise<StoreResult> {
+  if (deps.mode === 'LIVE') return storeAnswer(deps, false, LIVE_REFUSAL);
+  const issue = (await deps.lab.listIssues()).find((entry) => entry.issueKey === issueKey && entry.source === 'store');
+  const tenant = issue === undefined ? null : await deps.lab.getTenant(issue.tenantId);
+  if (issue === undefined || tenant === null || !isStoreTenant(tenant)) return storeAnswer(deps, false, `${issueKey} is not a ticket filed from the store.`);
+  const bug = await storeBugOf(deps, tenant);
+  if (bug === null) return storeAnswer(deps, false, `${issueKey} no longer fails on ${BUILD_VERSIONS.buggy}, so there is nothing to ship.`);
+  const shipped = await deps.lab.getShipped();
+  const title = storeBugInfo(bug).title;
+  if (shipped.some((fix) => fix.bug === bug)) return storeAnswer(deps, true, `The fix for “${title}” is already live.`);
+  const capsule = await deps.capsules.store.getCapsule(issue.issueKey);
+  if (capsule === null) return storeAnswer(deps, false, `Press Reproduce on ${issueKey} first: a fix ships once its capsule proves it.`);
+  const proof = await deps.store.run(capsule.state, BUILD_VERSIONS.fixed);
+  if (!proof.ok) return storeAnswer(deps, false, `${capsule.id} still fails on ${BUILD_VERSIONS.fixed}, so the fix does not ship.`);
+  const next = [...shipped, { bug, issueKey: issue.issueKey, via, at: deps.capsules.now().toISOString() }];
+  await deps.lab.putShipped(next);
+  return storeAnswer(deps, true, `Shipped the fix for “${title}” (${issueKey}). Ledgerly Pay now runs ${patchedBuild(next.map((fix) => fix.bug))}: the same trouble no longer breaks it until you reset the store.`);
+}
+
+/** Takes every shipped fix back out: the store is on 1.4 again and every bug is back. */
+export async function resetStore(deps: DemoLabDeps): Promise<StoreResult> {
+  const count = (await deps.lab.getShipped()).length;
+  await deps.lab.putShipped([]);
+  return storeAnswer(deps, true, count === 0 ? `The store is on ${BUILD_VERSIONS.buggy} already.` : `The store is back on ${BUILD_VERSIONS.buggy}. Every bug is live again.`);
+}
+
+/**
+ * Places an order as a store customer with the picked triggers, on the store's live build. A failure
  * escalates: a Jira issue linked to that customer, with the stripped differences. The issue stores
  * the customer id and trigger ids only.
  */
@@ -496,7 +584,7 @@ export async function placeOrder(deps: DemoLabDeps, input: { readonly customer: 
   if (deps.mode === 'LIVE') return reply(false, LIVE_REFUSAL, null, null);
   if (!PROJECT_KEY.test(input.projectKey)) return reply(false, 'Pick a project.', null, null);
   const triggers = [...new Set(input.triggers)].sort();
-  const build = ESCALATION_BUILD;
+  const build = await liveBuild(deps);
   const failing = await deps.store.snapshot(input.customer, triggers);
   if (failing === null) return reply(false, 'The store does not know that customer or trigger.', null, null);
   const outcome = await deps.store.run(failing, build);

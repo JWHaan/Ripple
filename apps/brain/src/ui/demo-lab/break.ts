@@ -4,8 +4,8 @@
  * and the session recorder streams instantly; a failure is then filed through the resolver
  * (placeOrder), which runs the same order again on the server and opens the Jira issue.
  */
-import { BUGS, FAULTS, bugInfo, formatMoney, fromUsdCents, invoiceTotalUsdCents, predict, runSession, sparedBecause, type CapturedEvent, type FaultId, type SessionRecording, type Tenant } from '@ripple/store/checkout';
-import type { DemoLabResult, OrderResult, StoreView } from '../../ui-contract.ts';
+import { BUGS, FAULTS, bugInfo, parseBuild, formatMoney, fromUsdCents, invoiceTotalUsdCents, predict, runSession, sparedBecause, type CapturedEvent, type FaultId, type SessionRecording, type Tenant, type BugId } from '@ripple/store/checkout';
+import type { DemoLabResult, OrderResult, StoreResult, StoreView } from '../../ui-contract.ts';
 import { h, type Child } from '../dom.ts';
 
 const STREAM_MS = 60;
@@ -30,6 +30,8 @@ export interface BreakHost {
   live(): boolean;
   loadStore(): Promise<StoreView | null>;
   placeOrder(customer: string, triggers: readonly string[], projectKey: string): Promise<OrderResult>;
+  shipFix(issueKey: string): Promise<StoreResult>;
+  resetStore(): Promise<StoreResult>;
   /** The lab changed (a new issue): the rest of the page refreshes from this view. */
   labChanged(result: DemoLabResult): void;
   openIssue(url: string): void;
@@ -45,6 +47,9 @@ interface Filed {
 
 interface State {
   view: StoreView | null;
+  /** What the last ship or reset said, shown on the live strip. */
+  notice: { readonly ok: boolean; readonly message: string } | null;
+  shipping: boolean;
   failed: boolean;
   seed: number;
   tenantId: string;
@@ -81,19 +86,55 @@ function sample<T>(items: readonly T[], seed: number, count: number): T[] {
   return picked;
 }
 
+/** The customer list, the picked customer and the trouble survive a trip to the ticket and back. */
+const SAVED = 'reprobase.break-the-store';
+
+interface Saved {
+  readonly seed: number;
+  readonly tenantId: string;
+  readonly faults: FaultId[];
+}
+
+function readSaved(): Saved | null {
+  try {
+    const raw: unknown = JSON.parse(window.sessionStorage.getItem(SAVED) ?? 'null');
+    if (raw === null || typeof raw !== 'object') return null;
+    const { seed, tenantId, faults } = raw as Partial<Saved>;
+    if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 1 || typeof tenantId !== 'string' || !Array.isArray(faults)) return null;
+    return { seed, tenantId, faults: FAULTS.map((f) => f.id).filter((id) => faults.includes(id)) };
+  } catch {
+    return null;
+  }
+}
+
+function writeSaved(saved: Saved): void {
+  try {
+    window.sessionStorage.setItem(SAVED, JSON.stringify(saved));
+  } catch {
+    // Storage may be off in this frame; the page still works, it just forgets on reload.
+  }
+}
+
 export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; load(): Promise<void>; steps(): HTMLElement } {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const state: State = { view: null, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: ['wifi_drop_at_payment', 'double_click_pay'], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
+  const state: State = { view: null, notice: null, shipping: false, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: ['wifi_drop_at_payment', 'double_click_pay'], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  const saved = readSaved();
+  if (saved !== null) Object.assign(state, saved);
   const set = (patch: Partial<State>): void => {
     Object.assign(state, patch);
+    // A mystery mix stays a mystery: only a mix the judge picked is remembered.
+    writeSaved({ seed: state.seed, tenantId: state.tenantId, faults: state.mystery ? [] : state.faults });
     host.rerender();
   };
   const resetRun = (): Partial<State> => {
     if (timer !== undefined) clearInterval(timer);
     return { phase: 'setup', recording: null, shown: 0, filed: null, filing: false };
   };
+  /** Fixes live on the store now; the checkout below runs with them, as the server does. */
+  const patched = (): readonly BugId[] => parseBuild(state.view?.live.build ?? '1.4')?.patched ?? [];
+  const fixedBy = (bug: BugId) => state.view?.live.fixes.find((fix) => fix.bug === bug);
   const busy = (): boolean => state.phase === 'running' || state.filing;
   const hidden = (): boolean => state.mystery && state.phase !== 'done';
 
@@ -156,7 +197,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
   const pay = (): void => {
     const t = tenant();
     if (busy() || t === undefined) return;
-    const recording = runSession({ tenant: t, faults: state.faults, seed: state.seed, build: 'buggy' });
+    const recording = runSession({ tenant: t, faults: state.faults, seed: state.seed, build: 'buggy', patched: patched() });
     if (reducedMotion) return finish({ ...resetRun(), tenantId: t.id, recording, shown: recording.events.length });
     set({ ...resetRun(), tenantId: t.id, phase: 'running', recording, shown: 0 });
     timer = setInterval(() => {
@@ -168,6 +209,28 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
         set({ shown: state.shown + 1 });
       }
     }, STREAM_MS);
+  };
+
+  const afterStore = (result: StoreResult): void => {
+    set({ shipping: false, notice: { ok: result.ok, message: result.message }, ...(result.store === null ? {} : { view: result.store }) });
+  };
+  const ship = async (issueKey: string): Promise<void> => {
+    if (state.shipping) return;
+    set({ shipping: true, notice: null });
+    try {
+      afterStore(await host.shipFix(issueKey));
+    } catch {
+      set({ shipping: false, notice: { ok: false, message: 'Reprobase could not be reached. Try again.' } });
+    }
+  };
+  const resetStore = async (): Promise<void> => {
+    if (state.shipping) return;
+    set({ shipping: true, notice: null, ...resetRun() });
+    try {
+      afterStore(await host.resetStore());
+    } catch {
+      set({ shipping: false, notice: { ok: false, message: 'Reprobase could not be reached. Try again.' } });
+    }
   };
 
   const startOver = (): void => set({ ...resetRun(), faults: [], mystery: false });
@@ -227,7 +290,10 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const bug = rec.outcome.bugs[0];
     const names = FAULTS.filter((f) => rec.faults.includes(f.id)).map((f) => f.short);
     const parts: Child[] = [h('strong', { text: bug === undefined ? 'It held up' : bugInfo(bug).title }), h('p', { text: rec.outcome.symptom })];
-    if (bug === undefined) parts.push(h('p', { text: sparedBecause(t, rec.faults) ?? (names.length === 0 ? 'Add some trouble and try again.' : 'This mix does not hit a planted bug. Try another.') }));
+    const caught = bug === undefined ? predict(t, rec.faults)[0] : undefined;
+    const fix = caught === undefined ? undefined : fixedBy(caught);
+    if (caught !== undefined && fix !== undefined) parts.push(h('p', { className: 'fixed-note', text: `On 1.4 this mix would have been “${bugInfo(caught).title}”. The fix from ${fix.issueKey} is live, so it went through. Reset the store to bring the bug back.` }));
+    else if (bug === undefined) parts.push(h('p', { text: sparedBecause(t, rec.faults) ?? (names.length === 0 ? 'Add some trouble and try again.' : 'This mix does not hit a planted bug. Try another.') }));
     if (names.length > 0 && (state.mystery || bug !== undefined)) parts.push(h('p', { className: 'cause', text: `Trouble in this mix: ${names.join(' + ')}` }));
     return h('div', { className: `result ${bug === undefined ? 'good' : 'bad'}`, attrs: { role: 'status' } }, parts);
   };
@@ -263,12 +329,16 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
         busy(),
       );
     });
-    const first = predict(t, state.faults)[0];
+    const first = predict(t, state.faults, patched())[0];
+    const unfixed = predict(t, state.faults)[0];
+    const fix = unfixed === undefined ? undefined : fixedBy(unfixed);
     const spared = sparedBecause(t, state.faults);
     const hint = hide
       ? { kicker: 'Mystery mix', text: 'Two or three hidden troubles. It might break, it might not.', loud: true }
       : first !== undefined
         ? { kicker: 'This mix will trigger', text: bugInfo(first).title, loud: true }
+        : unfixed !== undefined && fix !== undefined
+          ? { kicker: `Fixed by ${fix.issueKey}`, text: `${bugInfo(unfixed).title} no longer happens on ${state.view?.live.build ?? ''}`, loud: false }
         : spared !== undefined
           ? { kicker: 'Not for this customer', text: spared, loud: false }
           : { kicker: 'No known bug yet', text: 'Add more trouble, or press Pay anyway.', loud: false };
@@ -276,6 +346,40 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     if (hide) children.push(h('p', { className: 'mystery', text: 'A mystery mix is loaded. Press Pay to find out what breaks. Tap any trouble to go back to picking your own.' }));
     children.push(...items, h('div', { className: `predict${hint.loud ? ' loud' : ''}` }, [h('span', { className: 'kicker', text: hint.kicker }), h('span', { className: 'predict-text', text: hint.text })]), btn('Surprise me', surprise, 'dashed', { 'data-key': 'surprise' }, busy()));
     return h('section', { className: 'panel', attrs: { 'aria-labelledby': 'h-faults' } }, children);
+  };
+
+  /** What production runs: 1.4 and its bugs, or 1.4 plus the fixes shipped since the last reset. */
+  const liveStrip = (view: StoreView): HTMLElement => {
+    const live = view.live;
+    const head: Child[] = [
+      h('span', { className: 'kicker', text: 'Ledgerly Pay in production' }),
+      h('span', { className: 'build mono', text: `build ${live.build}` }),
+      h('span', {
+        className: 'live-text',
+        text: live.fixes.length === 0
+          ? `${BUGS.length} payment bugs are live. Break it, file it, reproduce it, then ship the fix.`
+          : `Fixed: ${live.fixes.map((fix) => `${fix.title} (${fix.issueKey}, ${fix.via === 'terminal' ? 'from the terminal' : 'shipped here'})`).join(' · ')}. The same trouble no longer breaks it.`,
+      }),
+    ];
+    if (live.fixes.length > 0) head.push(btn('Reset store to 1.4', () => void resetStore(), 'ghost small', { 'data-key': 'reset-store' }, state.shipping || busy()));
+    const children: Child[] = [h('div', { className: 'live-head' }, head)];
+    if (state.notice !== null) children.push(h('p', { className: `live-notice${state.notice.ok ? '' : ' bad'}`, text: state.notice.message, attrs: { role: 'status' } }));
+    const open = view.tickets.filter((ticket) => ticket.bug !== null);
+    if (open.length > 0) {
+      children.push(
+        h('ul', { className: 'tickets' }, open.map((ticket) => {
+          const row: Child[] = [h('span', { className: 'issue mono', text: ticket.issueKey }), h('span', { className: 'ticket-title', text: ticket.title })];
+          if (ticket.shipped) row.push(h('span', { className: 'tag good', text: 'Fix live' }));
+          else if (ticket.capsuleId === null) row.push(h('span', { className: 'faint', text: 'Press Reproduce on the ticket first' }), btn('Open', () => host.openIssue(ticket.url), 'ghost small', { 'data-key': `open-${ticket.issueKey}` }));
+          else {
+            row.push(btn('Ship the fix', () => void ship(ticket.issueKey), 'go small', { 'data-key': `ship-${ticket.issueKey}` }, state.shipping));
+            if (ticket.fixCommand !== null) row.push(h('span', { className: 'faint' }, ['or run ', h('code', { text: ticket.fixCommand }), ' in a terminal']));
+          }
+          return h('li', {}, row);
+        })),
+      );
+    }
+    return h('section', { className: `live-store${live.fixes.length > 0 ? ' patched' : ''}`, attrs: { 'aria-label': 'Ledgerly Pay in production' } }, children);
   };
 
   const filedCard = (): HTMLElement | null => {
@@ -305,10 +409,11 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
   return {
     steps(): HTMLElement {
       const filed = state.filed?.issueKey !== null && state.filed?.issueKey !== undefined;
+      const fixed = (state.view?.live.fixes.length ?? 0) > 0;
       return h(
         'ol',
         { className: 'steps', attrs: { 'aria-label': 'Demo steps' } },
-        ['Break it', 'Escalate', 'Shrink', 'Fix'].map((label, i) => h('li', { className: i === 0 || (i === 1 && filed) ? 'on' : '' }, [`${i + 1} ${label}`])),
+        ['Break it', 'Escalate', 'Shrink', 'Fix'].map((label, i) => h('li', { className: i === 0 || (i === 1 && filed) || (i === 3 && fixed) ? 'on' : '' }, [`${i + 1} ${label}`])),
       );
     },
     render(): HTMLElement {
@@ -318,18 +423,20 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
       const t = tenant();
       if (t === undefined) return h('section', { className: 'panel' }, [h('p', { text: 'The store has no customers.' })]);
       const filed = filedCard();
-      return h('div', { className: 'cols' }, [
+      return h('div', { className: 'break' }, [liveStrip(state.view), h('div', { className: 'cols' }, [
         h('div', { className: 'col side' }, [customerPanel(t, state.view.customers.length)]),
         h('div', { className: 'col mid' }, [storePanel(t), recorder()]),
         h('div', { className: 'col side' }, filed === null ? [troublePanel(t)] : [troublePanel(t), filed]),
-      ]);
+      ])]);
     },
     async load(): Promise<void> {
+      const first = state.view === null;
       try {
         const view = await host.loadStore();
+        if (view === null && !first) return;
         state.view = view;
         state.failed = view === null;
-        state.tenantId = customers()[0]?.id ?? '';
+        if (first && !customers().some((c) => c.id === state.tenantId)) state.tenantId = customers()[0]?.id ?? '';
       } catch {
         state.failed = true;
       }

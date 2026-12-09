@@ -631,3 +631,116 @@ button.go {
   background: var(--surface);
   color: var(--text);
 }
+
+/* Production strip: which build the store runs, and the store's tickets with their fixes. */
+.break {
+  display: grid;
+  gap: 16px;
+}
+
+.live-store {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--trouble-line);
+  border-left: 4px solid var(--trouble);
+  border-radius: 12px;
+  background: var(--trouble-bg);
+}
+
+.live-store.patched {
+  border-color: #9fd3b1;
+  border-left-color: #1f7a45;
+  background: var(--good-bg);
+}
+
+.live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.live-head .build {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--night);
+  color: var(--night-ink);
+  font-size: 13px;
+}
+
+.live-text {
+  flex: 1 1 320px;
+}
+
+.live-notice {
+  margin: 0;
+  font-weight: 600;
+  color: var(--good-ink);
+}
+
+.live-notice.bad {
+  color: var(--bad-ink);
+}
+
+.tickets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.tickets li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.tickets .issue {
+  font-weight: 700;
+}
+
+.tickets .ticket-title {
+  font-weight: 600;
+}
+
+.tickets code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--night);
+  color: var(--night-ink);
+  font-size: 12px;
+}
+
+.tag.good {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--good-ink);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.live-store button.ghost,
+.tickets button.ghost {
+  border-color: var(--border, #c9ccd1);
+  color: var(--text);
+  justify-self: start;
+}
+
+.live-store button.small,
+.tickets button.small {
+  min-height: 34px;
+  padding: 4px 14px;
+  width: auto;
+  justify-self: start;
+}
+
+.fixed-note {
+  font-weight: 600;
+}

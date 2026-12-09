@@ -7,7 +7,7 @@ import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripp
 import { BUILDER_MAX_SEED } from '@ripple/demo-saas';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { builderView, demoCheckout, demoStore, fileBug, labView, placeOrder, resetDemo, runAndEscalate, seedDemo, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
+import { builderView, demoCheckout, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
 import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
 import { demoLabSource } from '../demo-lab.ts';
 import { capsuleDepsFor, currentMode } from './capsule-store.ts';
@@ -121,6 +121,28 @@ const resolver = new Resolver()
     } catch (cause) {
       console.error('demo lab placeOrder failed', errorMessage(cause));
       return { ...failed('Reprobase hit an internal error.'), run: null, issueKey: null };
+    }
+  })
+  .define<unknown, DemoLabResolverApi['shipFix']['result']>('shipFix', async ({ context, payload }) => {
+    const decoded = decodeValue(z.object({ issueKey: z.string().min(3).max(40) }), payload);
+    if (viewerOf(context) === null) return { ok: false, message: NOT_SIGNED_IN, store: null };
+    if (!decoded.ok) return { ok: false, message: 'Unreadable issue key.', store: null };
+    try {
+      const result = await shipFix(await deps(), decoded.value.issueKey, 'page');
+      console.log(`demo lab shipFix: ${result.message}`);
+      return result;
+    } catch (cause) {
+      console.error('demo lab shipFix failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error.', store: null };
+    }
+  })
+  .define<unknown, DemoLabResolverApi['resetStore']['result']>('resetStore', async ({ context }) => {
+    if (viewerOf(context) === null) return { ok: false, message: NOT_SIGNED_IN, store: null };
+    try {
+      return await resetStore(await deps());
+    } catch (cause) {
+      console.error('demo lab resetStore failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error.', store: null };
     }
   });
 

@@ -130,7 +130,10 @@ download or run locally.
    few that cause the bug, proves each one is needed, and counts how many other customers are
    exposed.
 5. Press **Run on 1.5**: the same capsule passes on the fixed build. **Run on 1.4** fails again.
-6. Optional: **Break it another way** gives three different payment bugs (charged twice, wrong
+6. Back in the Demo Lab, press **Ship the fix** next to the ticket. It ships only because the
+   capsule passes on 1.5. The store now runs `1.4+PAY-1`: pay again with the same customer and the
+   same trouble and it goes through. **Reset store to 1.4** (or **Reset demo**) brings the bug back.
+7. Optional: **Break it another way** gives three different payment bugs (charged twice, wrong
    total, stuck on Processing). **Seed demo** and the **Tenant Builder** further down the page cover
    Ledgerly's approval and export bugs.
 
@@ -145,4 +148,16 @@ Developers can run the same Demo Lab against an in-memory Jira on their own mach
 npm install
 npm run demo:preview   # then open http://localhost:5173/demo-lab/
 ```
+
+Locally the developer's side is a real terminal step. After pressing Reproduce on a ticket, run
+this in a second terminal:
+
+```bash
+npm run demo:fix -- SUP-1
+```
+
+It runs the `reprobase` CLI on the ticket's capsule against the code at this checkout. When the
+capsule passes, the fix ships to the preview store, and the same order stops breaking until you
+reset. `npm run demo:fix -- SUP-1 --build 1.4` shows the capsule still failing on the old code,
+and nothing ships.
 

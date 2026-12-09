@@ -2,7 +2,7 @@
 import type { Capsule } from '@ripple/capsule';
 import { err, ok, parseJiraIssueKey, type AccountId, type JiraIssueKey, type Result } from '@ripple/contracts';
 import { MAX_SCANNED_CAPSULES, type CapsuleDeps, type CapsuleJob, type CapsuleLink, type CapsuleStore } from '../capsules.ts';
-import { demoLabSource, type DemoIssue, type DemoJira, type DemoLabStore, type DemoTenant, type NewIssue } from '../demo-lab.ts';
+import { demoLabSource, type ShippedFix, type DemoIssue, type DemoJira, type DemoLabStore, type DemoTenant, type NewIssue } from '../demo-lab.ts';
 import type { DemoProject } from '../ui-contract.ts';
 
 function jsonMap(writes: string[]) {
@@ -91,6 +91,8 @@ export function memoryLab(): DemoLabStore & { readonly writes: string[] } {
       return true;
     },
     releaseSeed: async (projectKey) => void map.data.delete(`seed:${projectKey}`),
+    getShipped: async () => map.get<ShippedFix[]>('shipped') ?? [],
+    putShipped: async (fixes) => map.put('shipped', fixes),
   };
 }
 

@@ -4,7 +4,7 @@ import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKe
 import { CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, generatePopulation, TRIGGERS, type BugId } from '@ripple/demo-saas';
 import { OFFLINE_PAYMENTS, STORE_TRIGGERS, storeCustomer, triggerId } from '@ripple/store';
 import { panelView, runCapsuleJob, startReproduce } from './capsules.ts';
-import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, runAndEscalate, runScenario, seedDemo, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
+import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, runScenario, seedDemo, shipFix, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore, type FakeJira } from './testing/capsule-fakes.ts';
 import type { BuilderState, DemoLabView } from './ui-contract.ts';
 
@@ -303,6 +303,49 @@ test('a failing store order escalates to an issue linked to that customer, stori
   assert.deepEqual(view.capsule.exposure, { matched: offlineCustomers - 1, scanned: 199 });
   // Reruns go to the store: the fix is on 1.5.
   assert.deepEqual(view.capsule.builds, ['1.4', '1.5']);
+});
+
+test('a store fix ships only once its capsule passes on 1.5, then the same order goes through until a reset', async () => {
+  const h = harness();
+  assert.ok(payCustomer !== undefined);
+  const order = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [WIFI, DOUBLE], projectKey: 'SUP' }, JUDGE);
+  assert.ok(order.issueKey !== null);
+  const key = keyOf(order.issueKey);
+
+  const early = await shipFix(h.deps, key, 'page');
+  assert.equal(early.ok, false);
+  assert.match(early.message, /Reproduce/);
+  assert.equal(early.store?.live.build, '1.4');
+  assert.deepEqual(early.store?.tickets.map((t) => [t.issueKey, t.bug, t.capsuleId, t.shipped]), [[key, 'PAY-1', null, false]]);
+  assert.equal((await shipFix(h.deps, 'SUP-99', 'page')).ok, false);
+
+  await startReproduce(h.deps.capsules, key, JUDGE);
+  await drain(h);
+  const shipped = await shipFix(h.deps, key, 'terminal');
+  assert.ok(shipped.ok, shipped.message);
+  assert.equal(shipped.store?.live.build, '1.4+PAY-1');
+  assert.deepEqual(shipped.store?.live.fixes.map((fix) => [fix.bug, fix.issueKey, fix.via]), [['PAY-1', key, 'terminal']]);
+  assert.equal(shipped.store?.tickets[0]?.shipped, true);
+  assert.match((await shipFix(h.deps, key, 'page')).message, /already live/);
+
+  // The same customer and trouble: paid once, nothing new filed.
+  const after = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [WIFI, DOUBLE], projectKey: 'SUP' }, JUDGE);
+  assert.equal(after.run?.ok, true);
+  assert.equal(after.run?.build, '1.4+PAY-1');
+  assert.equal(after.issueKey, null);
+  assert.equal(h.jira.created.length, 1);
+
+  // Reset brings the bug back.
+  const reset = await resetStore(h.deps);
+  assert.equal(reset.store?.live.build, '1.4');
+  const broken = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [WIFI, DOUBLE], projectKey: 'SUP' }, JUDGE);
+  assert.equal(broken.run?.ok, false);
+
+  // Reset demo takes shipped fixes out too.
+  await shipFix(h.deps, key, 'page');
+  assert.equal((await storeView(h.deps)).live.build, '1.4+PAY-1');
+  assert.match((await resetDemo(h.deps)).message, /back on 1\.4/);
+  assert.equal((await storeView(h.deps)).live.build, '1.4');
 });
 
 test('filed, escalated and seeded issues carry no customer personal data or secrets', async () => {

@@ -13,8 +13,8 @@ import { exportState, generatePopulation, healthyTenant, type RawTenant } from '
 import { checkoutDraw, OFFLINE_PAYMENTS, offlinePaymentsFor, tenantFromState } from './customers.ts';
 import { FAULTS } from './faults.ts';
 import { runSession } from './session.ts';
-import { BUILD_VERSIONS } from './store.ts';
-import { FAULT_IDS, type BugId, type BuildVariant, type FaultId } from './types.ts';
+import { BUILD_VERSIONS, parseBuild } from './store.ts';
+import { FAULT_IDS, type BugId, type FaultId } from './types.ts';
 
 export const STORE_BUILDS: readonly string[] = [BUILD_VERSIONS.buggy, BUILD_VERSIONS.fixed];
 
@@ -43,6 +43,12 @@ const FAILURES: Readonly<Record<BugId, { readonly errorClass: string; readonly m
   'PAY-2': { errorClass: 'WrongTotalError', message: () => 'Amount charged does not match the invoice total after a currency switch', frames: ['recomputeTotals', 'onCurrencyChange', 'submitPayment'] },
   'PAY-3': { errorClass: 'StuckPaymentError', message: () => 'Card charged but the payment screen never left Processing', frames: ['onPaymentTimeout', 'flushOfflineQueue', 'onReconnect'] },
 };
+
+/** The planted bug a store failure is, by its error class; null for anything else. */
+export function bugOfFailure(errorClass: string): BugId | null {
+  const found = (Object.keys(FAILURES) as BugId[]).find((bug) => FAILURES[bug].errorClass === errorClass);
+  return found ?? null;
+}
 
 interface CheckoutSetting {
   readonly id: string;
@@ -98,11 +104,11 @@ function stateOf(tenant: RawTenant, offlineFor: string | null, triggers: Readonl
 
 /** Runs checkout for a state on a build. A planted bug is a failure; anything else is a pass. */
 export function payInvoice(state: CustomerState, build: string): Outcome {
-  const variant: BuildVariant | undefined = build === BUILD_VERSIONS.buggy ? 'buggy' : build === BUILD_VERSIONS.fixed ? 'fixed' : undefined;
-  if (variant === undefined) return { ok: false, failure: { errorClass: 'UnknownBuild', message: `No Ledgerly build ${build}`, frames: [] } };
+  const parsed = parseBuild(build);
+  if (parsed === null) return { ok: false, failure: { errorClass: 'UnknownBuild', message: `No Ledgerly build ${build}`, frames: [] } };
   const faults = state.conditions.flatMap((c) => (c.kind === 'trigger' && c.value === true ? [FAULT_BY_TRIGGER.get(c.id)] : [])).filter((f): f is FaultId => f !== undefined);
   // The outcome never depends on the seed (store.test.ts), so any fixed seed will do.
-  const outcome = runSession({ tenant: tenantFromState(state), faults, seed: 4127, build: variant }).outcome;
+  const outcome = runSession({ tenant: tenantFromState(state), faults, seed: 4127, build: parsed.variant, patched: parsed.patched }).outcome;
   const bug = outcome.bugs[0];
   if (bug === undefined) return { ok: true };
   const failure = FAILURES[bug];

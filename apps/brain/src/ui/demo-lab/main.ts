@@ -54,6 +54,8 @@ const store = createBreakTheStore({
   live: () => lab !== null && lab.status === 'READY' && lab.mode === 'LIVE',
   loadStore: () => call('getStore', {}),
   placeOrder: (customer, triggers, projectKey) => call('placeOrder', { customer, triggers, projectKey }),
+  shipFix: (issueKey) => call('shipFix', { issueKey }),
+  resetStore: () => call('resetStore', {}),
   labChanged: (result) => {
     lab = result.view;
   },
@@ -167,7 +169,7 @@ function seedCard(current: Ready): HTMLElement {
     projectPicker(current),
     h('div', { className: 'row' }, [
       button(busy ? 'Working…' : 'Seed demo', () => void act('Opening demo issues…', () => call('seed', { projectKey: project })), 'primary', busy || project === '' || current.mode === 'LIVE'),
-      button('Reset demo', () => void act('Resetting…', () => call('reset', {})), 'secondary', busy || current.issues.length === 0),
+      button('Reset demo', () => void act('Resetting…', () => call('reset', {})).then(() => store.load()), 'secondary', busy || current.issues.length === 0),
     ]),
     h('p', { className: 'hint', text: 'Reset clears every demo issue’s capsule so you can press Reproduce again. It deletes no Jira issue.' }),
     issues,
@@ -337,3 +339,8 @@ async function load(): Promise<void> {
 render();
 void load();
 void store.load();
+// Coming back from the Jira issue or from a terminal: a fix may have shipped meanwhile.
+window.addEventListener('focus', () => void store.load());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void store.load();
+});

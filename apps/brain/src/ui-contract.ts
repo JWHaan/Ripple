@@ -287,7 +287,38 @@ export interface StoreView {
   readonly customers: readonly { readonly id: string; readonly label: string; readonly plan: string; readonly checkout?: StoreCheckout }[];
   readonly triggers: readonly { readonly id: string; readonly label: string }[];
   readonly builds: readonly string[];
+  /** What the store runs now: 1.4 plus every fix shipped since the last reset. */
+  readonly live: StoreLiveView;
+  /** Tickets filed from the store, newest first, and whether their fix can ship. */
+  readonly tickets: readonly StoreTicketView[];
 }
+
+export interface StoreLiveView {
+  readonly build: string;
+  readonly fixes: readonly ShippedFixView[];
+}
+
+export interface ShippedFixView {
+  readonly bug: string;
+  readonly title: string;
+  readonly issueKey: string;
+  /** terminal: `npm run demo:fix` passed on the checkout; page: the Ship button. */
+  readonly via: 'terminal' | 'page';
+  readonly at: string;
+}
+
+export interface StoreTicketView {
+  readonly issueKey: string;
+  readonly url: string;
+  readonly bug: string | null;
+  readonly title: string;
+  readonly capsuleId: string | null;
+  readonly shipped: boolean;
+  /** Local preview only: the terminal command that tests the fix and ships it when it passes. */
+  readonly fixCommand: string | null;
+}
+
+export type StoreResult = { readonly ok: boolean; readonly message: string; readonly store: StoreView | null };
 
 /** An order placed as a store customer; a failure is escalated and names the issue. */
 export type OrderResult = DemoLabResult & { readonly run: BuilderRun | null; readonly issueKey: string | null };
@@ -303,6 +334,10 @@ export interface DemoLabResolverApi {
   readonly fileBug: { readonly payload: { readonly state: BuilderState; readonly projectKey: string }; readonly result: DemoLabResult };
   readonly getStore: { readonly payload: Record<string, never>; readonly result: StoreView | null };
   readonly placeOrder: { readonly payload: { readonly customer: string; readonly triggers: readonly string[]; readonly projectKey: string }; readonly result: OrderResult };
+  /** Ships the fix for a store ticket once its capsule passes on 1.5. */
+  readonly shipFix: { readonly payload: { readonly issueKey: string }; readonly result: StoreResult };
+  /** Takes every shipped fix back out: the store is on 1.4 again. */
+  readonly resetStore: { readonly payload: Record<string, never>; readonly result: StoreResult };
 }
 
 // --- Reprobase admin (src/ui/admin, Reprobase section) ----------------------------------------
