@@ -1,0 +1,150 @@
+# Running the whole demo
+
+How to run Ripple and Reprobase end to end on a laptop, the click-through, how to reset, and
+an honest list of what is done and what is not. Written for the `sandeepan-final` branch.
+
+## What you get
+
+| Piece | Where | What it is |
+|---|---|---|
+| Reprobase Demo Lab | http://localhost:5173/demo-lab/ | Break the store, file a Jira ticket, reproduce it, ship the fix. In-memory Jira. |
+| Sign-off board | http://localhost:5180/board | The real Ripple Bitbucket panel, as four engineers see one pull request. In-memory Bitbucket and Jira. |
+| Real Jira and Bitbucket | your development site | The same apps on the real Atlassian site, through `forge tunnel` (optional). |
+
+## 1. Set up (once)
+
+Needs Node 24 or newer.
+
+```bash
+node -v                      # must print v24.x or newer
+npm ci
+npm run build
+npm test                     # expect: 857 pass, 0 fail
+```
+
+If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
+the default `node`. Either run `brew reinstall node`, or use the Node 24 keg for this shell:
+
+```bash
+export PATH=/opt/homebrew/opt/node@24/bin:$PATH
+```
+
+## 2. Start the two local previews
+
+Each runs in its own terminal and keeps running. Both keep their state in memory only.
+
+```bash
+npm run demo:preview         # Demo Lab on http://localhost:5173/demo-lab/
+```
+
+```bash
+npm run demo:board           # builds the panel, then the board on http://localhost:5180/board
+```
+
+If 5173 is taken (an older preview still running), pick another port:
+`PORT=5174 npm run demo:preview`. `npm run demo:fix` then needs the same `PORT`.
+
+## 3. The click-through
+
+### Demo Lab (http://localhost:5173/demo-lab/)
+
+1. **Sign in as Jamie (junior engineer)** in the "Signed in as" strip at the top.
+2. **Break it.** Pick a customer, tick some trouble and press **Pay**. The box at the bottom of
+   the trouble list says what the mix will trigger. *Wifi drops at payment* + *Double-click Pay*
+   always fails: a red **✕ Failed: Charged twice**.
+3. **File it.** Under *Escalate to Jira*, choose **Support (SUP)** and press **File in Jira**.
+   This creates SUP-1.
+4. **Reproduce it.** Press **Open SUP-1 and press Reproduce**, then **Reproduce**. The capsule
+   comes back red **✕ Failing** and shows the 3 of ~16 differences that cause the bug, proves
+   each is needed, and counts the other customers exposed. **Run on 1.5** passes (green),
+   **Run on 1.4** fails (red).
+5. **Jamie cannot ship.** Back on the Demo Lab, **Ship the fix** is greyed out ("Only Alex
+   (code owner) can ship"). The terminal path refuses too:
+   `npm run demo:fix -- SUP-1` reruns the capsule, shows it passing, then refuses to ship.
+
+### Sign-off board (http://localhost:5180/board)
+
+6. **Sign off.** Pull request #7 (Uma's fix for *Charged twice*) touches code that the Billing
+   and Customer Portal teams depend on, so the merge is blocked: red
+   "Sign-off required from BILLING, PORTAL". Columns: Uma (author, cannot sign), Bea (Billing
+   team), Bo (Billing lead), Pia (Portal lead).
+   - Bea or Bo signs for **BILLING**, Pia signs for **PORTAL**. The bar turns green
+     **✓ Merge allowed**.
+   - **Remove Bea from Billing team**, then **Refresh**: if Bea had signed, her signature no
+     longer counts because signers are re-checked against the live team at merge time. Bo must
+     sign.
+   - **Uma pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
+     merge is blocked until both teams sign again.
+
+### Back to the Demo Lab
+
+7. **Ship it.** Switch to **Alex (lead engineer, code owner)** and press **Ship the fix**. The
+   store now runs `1.4+PAY-1`.
+8. **Check it holds.** Pay again with the same customer and trouble: green
+   **✓ Passed: It held up**, "The fix from SUP-1 is live".
+
+## 4. Resetting
+
+| To reset | Do this |
+|---|---|
+| The store (bring the bugs back) | **Reset store to 1.4** on the production strip. It appears only once a fix has shipped. |
+| Tickets, so Reproduce runs again | **Reset demo** in the *Demo issues* card on the Demo Lab page. It clears every capsule and takes shipped fixes out; it deletes no Jira issue. |
+| Everything in the Demo Lab | Stop `npm run demo:preview` and start it again. A page reload does not reset it. |
+| The sign-off board | Stop `npm run demo:board` and start it again. There is no reset button. |
+
+"It held up" means that payment did not hit a bug: either the trouble mix does not trigger one
+for this customer (each customer has its own hidden setup), or the fix for it has shipped.
+
+## 5. Real Jira and Bitbucket (optional)
+
+Brain (Jira) and Gate (Bitbucket) are installed in the Forge **development** environment on
+`one-atlas-hfre.atlassian.net` and `bitbucket.org/one-atlas-hfre`. A tunnel sends **your own**
+requests on those sites to this laptop's code; nobody else is affected, and nothing is deployed.
+
+```bash
+cd apps/brain && npx forge whoami                  # must be logged in
+cd apps/brain && npm run build && npx forge tunnel -e development
+cd apps/gate  && npm run build && npx forge tunnel -e development
+```
+
+Start the second tunnel only once the first prints `Listening for requests`: started together,
+they race for the Custom UI port (`EADDRINUSE :::8000`). Note that `npm run build` in
+`apps/brain` clears `apps/brain/dist`, including the Demo Lab preview's files: restart
+`npm run demo:preview` afterwards. In Jira, open **Apps → Reprobase Demo Lab**.
+
+Never use the production environment for this, and never `forge deploy` without
+`-e development`.
+
+## 6. What has been done
+
+- **Ripple merge gate (Gate, Bitbucket):** a pull request that touches code other teams depend on
+  is blocked until each downstream team signs off on that exact commit. Sign-offs are signed and
+  bound to the commit; a new commit invalidates them. A risk officer can approve an override.
+- **Live roster re-check (PR 10, RIPPLE-V3 and V8):** signers are re-checked against the live team
+  membership at merge time, so a signature from someone who left the team stops counting.
+- **Reprobase (Brain, Jira):** Break the store, escalate a failing order to Jira, reproduce it as a
+  capsule (shrinks the customer's differences to the minimal set, proves each one, counts exposed
+  customers), rerun on builds, ship a fix proven by the capsule, reset. Includes the
+  `reprobase` CLI, the capsule merge gate in Gate, and MCP/Rovo tools for agents.
+- **Engineer roles in the Demo Lab:** "Signed in as" Jamie (junior) or Alex (lead, code owner).
+  Only Alex can ship; the server enforces it for the button and for `npm run demo:fix`.
+- **Red and green results:** store results, Tenant Builder runs and capsule status/reruns are
+  green with ✓ when they pass and red with ✕ when they fail.
+- **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
+  Bitbucket and Jira, for showing the sign-off rules without a real workspace.
+- **Tests:** 857 pass, 0 fail (`npm test`).
+
+## 7. What is not done
+
+- **Not deployed.** None of PR 10 or the engineer roles is deployed to any Forge environment. The
+  development environment last had Brain deployed on 2026-12-09 and Gate on 2026-12-02;
+  production on 2026-12-03. Without a running tunnel, the Jira and Bitbucket sites run that older
+  code. One Brain manifest description changed and needs a development deploy to show.
+- **Not merged to `main`.** This branch is the PR 10 branch plus the demo board and this guide.
+- **The engineer picker is a demo stand-in.** It is not tied to Atlassian accounts or Jira
+  permissions: anyone on the page can switch to Alex. It only exists in Demo Lab mode.
+- **The two halves are not joined.** Shipping in the Demo Lab does not require the sign-offs on
+  the board, and the board's PR #7 is a fixed in-memory scenario, not created from SUP-1. The
+  board is not connected to the real Bitbucket workspace.
+- **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.1.0 is out). npm 11 skips
+  install scripts for `keytar` and `cloudflared`; the tunnels worked without them.

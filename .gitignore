@@ -16,3 +16,6 @@ DEMO-SCRIPT.md
 *.local.md
 scratch/
 .claude/
+
+# Built by demo-board/build-panel.mjs
+demo-board/panel/

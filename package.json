@@ -21,7 +21,8 @@
     "verify": "npm run typecheck && npm test && npm run test:verification && npm run test:adversarial && npm run check:no-any && npm run check:scopes && npm run bundle",
     "bundle": "node scripts/build-app.mjs gate && node scripts/build-app.mjs brain && node scripts/build-cli.mjs",
     "demo:preview": "node scripts/preview/server.ts",
-    "demo:fix": "node scripts/preview/fix.ts"
+    "demo:fix": "node scripts/preview/fix.ts",
+    "demo:board": "node demo-board/build-panel.mjs && node demo-board/gate-preview.ts"
   },
   "devDependencies": {
     "@forge/cli": "15.1.0",
