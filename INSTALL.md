@@ -123,12 +123,15 @@ download or run locally.
    at least one Jira project.
 2. In Jira, open **Apps → Reprobase Demo Lab**.
 3. **Break the store.** Pick a Ledgerly customer, tick some trouble (or press **Surprise me**, which
-   keeps the bug hidden until it happens) and press **Pay**. When the payment breaks, pick a
-   project and press **File in Jira**. The customer's ticket is created in that project.
+   keeps the bug hidden until it happens) and press **Pay**. When the payment breaks, Reprobase
+   escalates it: the customer's ticket is created in Jira, linked to the customer, with the
+   differences listed and personal data removed. If no project is picked yet, pick one and press
+   **File in Jira**. Triggers are simulated, and labelled that way.
 4. Press **Open … and press Reproduce**. In the Reprobase panel on the issue, press **Reproduce**.
-   Reprobase replays the customer, shrinks 15 to 30 differences from a healthy customer down to the
-   few that cause the bug, proves each one is needed, and counts how many other customers are
-   exposed.
+   Reprobase replays the customer and shrinks 15 to 35 differences from a healthy customer down to
+   the 3 that cause the bug, live. Each condition is tagged as hidden setup or a simulated trigger.
+   The proof matrix shows that removing any one of them makes the bug go away, and the exposure count
+   shows how many other customers share the same hidden setup.
 5. Press **Run on 1.5**: the same capsule passes on the fixed build. **Run on 1.4** fails again.
 6. Back in the Demo Lab, press **Ship the fix** next to the ticket. It ships only because the
    capsule passes on 1.5. The store now runs `1.4+PAY-1`: pay again with the same customer and the

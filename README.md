@@ -1,9 +1,9 @@
 # Ripple
 
 ![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
-![Unit tests](https://img.shields.io/badge/unit%20tests-669%2F669%20passing-2EA44F)
-![Verification battery](https://img.shields.io/badge/verification%20battery-152%2F152%20passing-2EA44F)
-![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-105%2F105%20passing-2EA44F)
+![Unit tests](https://img.shields.io/badge/unit%20tests-838%2F838%20passing-2EA44F)
+![Verification battery](https://img.shields.io/badge/verification%20battery-178%2F178%20passing-2EA44F)
+![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-108%2F108%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 > **Agents decide what; deterministic code decides whether.**
@@ -24,6 +24,51 @@ No LLM output is read on the merge path.
 | **Adversarial test battery** | [tests/verification/README.md](tests/verification/README.md) |
 
 Test counts are from `npm run verify` at the commit this README was last changed in.
+
+## Reprobase: one customer's bug, reproduced and kept fixed
+
+A bug that only one customer hits usually comes from their hidden setup: a flag, a plan, a setting
+nobody else has. Support can't reproduce it, so engineering can't fix it. Reprobase is part of
+Ripple Brain and turns that customer into evidence:
+
+1. **Capture.** It exports the customer's state as a list of conditions (settings, flags, roles,
+   integrations, and the triggers of the failing run), removes secrets and personal data, and diffs
+   it against a healthy customer on the same plan.
+2. **Shrink.** It replays the failing scenario on subsets of those differences (delta debugging) until
+   only the conditions that cause the failure are left, usually 3 out of 15 to 45.
+3. **Prove.** Removing any one of those conditions makes the bug go away, and the minimal state fails
+   3 times out of 3. The panel shows this as a proof matrix, and counts how many other customers
+   share the same hidden setup.
+4. **Keep.** The result is a **capsule** on the Jira issue: the minimal conditions, the scenario, the
+   failure signature, the proof and a SHA-256 content hash. Editing any field breaks the hash. A
+   capsule replays on any build, so a fix is proven when the capsule passes on it.
+5. **Gate.** Ripple Gate can pin capsules in `.reprobase/capsules.json`. A pull request can't merge
+   until each pinned capsule passes in its Bitbucket Pipelines run, and a pull request that edits the
+   pipeline or `.reprobase/` is blocked (`D7.capsule-harness`). See
+   [docs/reprobase-gate.md](docs/reprobase-gate.md).
+
+**Try it in Jira** ([about 3 minutes](INSTALL.md#reprobase-jira-only-about-3-minutes)): open
+**Apps → Reprobase Demo Lab** and break **Ledgerly Pay**, a simulated checkout with 200 seeded
+customers. A failed payment is escalated to a Jira issue linked to that customer, with the
+differences listed and personal data already removed. Press **Reproduce** on the issue and watch
+the differences shrink to the few that matter, then rerun the capsule on 1.5 and ship the fix.
+
+What it promises:
+
+- **No AI model decides anything.** Capture, shrink, proof, exposure and the merge decision are
+  deterministic code. Reprobase never uses the Forge LLM or the Teamwork Graph, and the panel works
+  without Rovo.
+- **Raw customer state stays inside the function that redacts it.** Capsules, Jira issues and logs
+  only ever see redacted state. Tenant ids are replaced with pseudonyms, and labels that would leak a
+  value are rewritten.
+- **Triggers are marked "simulated".** A wifi drop or a double click is a deterministic simulation.
+  Reprobase doesn't claim to reproduce real network races.
+- **Agents can read and rerun, never decide.** `reprobase_get_capsule`, `reprobase_list_capsules`
+  and `reprobase_rerun_capsule` (MCP and Rovo) take no condition, proof or outcome as input.
+
+Status: Reprobase is tested end to end against Ledgerly and Ledgerly Pay, but hasn't yet run on a
+deployed Forge site. Open items are in [docs/platform-checks.md](docs/platform-checks.md). The
+format a real product would export is in [docs/state-format.md](docs/state-format.md).
 
 ## Sandbox access
 
@@ -355,10 +400,14 @@ calls a minute, client setup, Rovo agent): [`docs/agents.md`](docs/agents.md).
 apps/gate/          Bitbucket workspace app: merge check, PR panel (Svelte 5), web trigger
 apps/brain/         Jira site app: web trigger, analysis queue, Forge LLM, MCP gateway
 packages/contracts  Wire contract v1, schemas, branded ids, Result, HMAC signing and attestation
+packages/capsule    Reprobase engine: redaction, diff, shrink, proof, exposure, capsules (no Forge, no I/O)
+packages/demo-saas  Ledgerly, the simulated SaaS with 200 seeded customers and planted bugs
+packages/store      Ledgerly Pay, the Break the store checkout, as a StoreRunner
+packages/reprobase-cli  `reprobase run` and `reprobase pin` for Bitbucket Pipelines
 tests/              Cross-app and MCP end-to-end tests; tests/verification: adversarial battery
 tests/adversarial   Offline classifier fuzzing and attestation invariants
 scripts/            Bundling, scope-boundary check, signed smoke request
-docs/               Agent interface specification
+docs/               Agent interface, capsule state format, Reprobase gate, platform checks
 ```
 
 Logic depends on the interfaces in `apps/*/src/ports.ts`; only `apps/*/src/forge/` imports
