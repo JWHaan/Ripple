@@ -168,3 +168,15 @@ npm run verify
   the Forge action reference (updated 3 Aug 2026): `inputs` is mandatory, so `list-capsules` has one
   optional `status` input rather than none, and `TRIGGER` is a valid `actionVerb`. VERIFY with
   `forge lint` on a Node the CLI accepts, and on the dev deploy that Rovo offers the three actions.
+- **Update, 10 Dec: `forge lint -e development` ran (Forge CLI 14.2.0) on `main` at `52c8746`.**
+  Nothing was deployed.
+  - Brain: **0 errors**, 1 warning: `app.rovo` is required for `rovo:skill`/`rovo:mcp` modules before
+    5 Jan 2027 (`MANIFEST_INVALID_RULE`). That is after the deadline, and
+    [agents.md](agents.md#know-before-you-rely-on-it) already lists it. CLI 14.2.0's schema has no
+    `app.rovo` field, so check again on CLI 16.1.0 before adding it. The issue panel, Demo Lab page,
+    queue consumer, web trigger and actions all lint clean, and no scope or egress change is flagged.
+  - Gate: 0 errors, 1 approval: a major version upgrade, because `read:pipeline:bitbucket` is a new
+    scope ([reprobase-gate.md](reprobase-gate.md)). Every Gate install must accept the upgrade. Brain
+    does not trigger one.
+  - Still VERIFY on the dev deploy: the SVG resource icons, the first `asUser` consent prompt, and
+    whether Rovo offers the three capsule actions. Lint does not check those.
