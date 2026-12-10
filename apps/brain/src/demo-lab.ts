@@ -67,7 +67,33 @@ export const DEMO_LAB_STORAGE = {
   issuePrefix: 'demolab:issue:',
   seed: (projectKey: string) => `demolab:seed:${projectKey}`,
   shipped: 'demolab:shipped',
+  engineer: 'demolab:engineer',
 } as const;
+
+/**
+ * Who is signed in to the Demo Lab, for the demo only: a junior engineer can break the store,
+ * reproduce tickets and see which runs pass and fail, but only the lead, the code owner, can ship a
+ * fix to production. Checked on the server by shipFix for the page and the terminal alike.
+ */
+export interface DemoEngineer {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly canShip: boolean;
+}
+
+export const DEMO_ENGINEERS: readonly DemoEngineer[] = [
+  { id: 'junior', name: 'Jamie', role: 'Junior engineer', canShip: false },
+  { id: 'lead', name: 'Alex', role: 'Lead engineer, code owner', canShip: true },
+];
+const LEAD = DEMO_ENGINEERS.find((engineer) => engineer.canShip) as DemoEngineer;
+/** Before anyone picks, the lead is signed in, so a fix can ship exactly as before. */
+const DEFAULT_ENGINEER = LEAD;
+
+export async function signedInEngineer(lab: DemoLabStore): Promise<DemoEngineer> {
+  const id = await lab.getEngineer();
+  return DEMO_ENGINEERS.find((engineer) => engineer.id === id) ?? DEFAULT_ENGINEER;
+}
 
 /** A store fix shipped on top of 1.4: the same trouble stops breaking until the store is reset. */
 export interface ShippedFix {
@@ -127,6 +153,9 @@ export interface DemoLabStore {
   /** Fixes shipped to the store since the last reset, oldest first. */
   getShipped(): Promise<readonly ShippedFix[]>;
   putShipped(fixes: readonly ShippedFix[]): Promise<void>;
+  /** Which demo engineer is signed in (an id from DEMO_ENGINEERS), or null before anyone picked. */
+  getEngineer(): Promise<string | null>;
+  putEngineer(id: string): Promise<void>;
 }
 
 export interface NewIssue {
@@ -526,7 +555,10 @@ async function storeTickets(deps: DemoLabDeps, shipped: readonly ShippedFix[]): 
 /** What Track A's "Break the store" screen needs: customers, the trigger menu, the builds, what is live. */
 export async function storeView(deps: DemoLabDeps): Promise<StoreView> {
   const shipped = await deps.lab.getShipped();
+  const engineer = await signedInEngineer(deps.lab);
   return {
+    engineers: DEMO_ENGINEERS.map(({ id, name, role, canShip }) => ({ id, name, role, canShip })),
+    signedInAs: engineer.id,
     scenario: deps.store.scenario.title,
     customers: (await deps.store.customers()).map((customer) => {
       const checkout = deps.checkout?.(customer.id) ?? null;
@@ -550,6 +582,10 @@ async function storeAnswer(deps: DemoLabDeps, ok: boolean, message: string): Pro
  */
 export async function shipFix(deps: DemoLabDeps, issueKey: string, via: ShippedFix['via']): Promise<StoreResult> {
   if (deps.mode === 'LIVE') return storeAnswer(deps, false, LIVE_REFUSAL);
+  const engineer = await signedInEngineer(deps.lab);
+  if (!engineer.canShip) {
+    return storeAnswer(deps, false, `${engineer.name} (${engineer.role.toLowerCase()}) can reproduce ${issueKey} and see which runs pass and fail, but cannot ship to production. Only ${LEAD.name}, the code owner, can ship. Sign in as ${LEAD.name} to ship the fix.`);
+  }
   const issue = (await deps.lab.listIssues()).find((entry) => entry.issueKey === issueKey && entry.source === 'store');
   const tenant = issue === undefined ? null : await deps.lab.getTenant(issue.tenantId);
   if (issue === undefined || tenant === null || !isStoreTenant(tenant)) return storeAnswer(deps, false, `${issueKey} is not a ticket filed from the store.`);
@@ -565,6 +601,16 @@ export async function shipFix(deps: DemoLabDeps, issueKey: string, via: ShippedF
   const next = [...shipped, { bug, issueKey: issue.issueKey, via, at: deps.capsules.now().toISOString() }];
   await deps.lab.putShipped(next);
   return storeAnswer(deps, true, `Shipped the fix for “${title}” (${issueKey}). Ledgerly Pay now runs ${patchedBuild(next.map((fix) => fix.bug))}: the same trouble no longer breaks it until you reset the store.`);
+}
+
+/** Switches who is signed in to the Demo Lab. Shipping follows on the server, not just the button. */
+export async function signInAs(deps: DemoLabDeps, engineerId: string): Promise<StoreResult> {
+  const engineer = DEMO_ENGINEERS.find((entry) => entry.id === engineerId);
+  if (engineer === undefined) return storeAnswer(deps, false, 'There is no such engineer in this demo.');
+  await deps.lab.putEngineer(engineer.id);
+  return storeAnswer(deps, true, engineer.canShip
+    ? `Signed in as ${engineer.name} (${engineer.role}). ${engineer.name} can ship a fix once its capsule passes on ${BUILD_VERSIONS.fixed}.`
+    : `Signed in as ${engineer.name} (${engineer.role}). ${engineer.name} can reproduce tickets and see which runs pass and fail, but cannot ship.`);
 }
 
 /** Takes every shipped fix back out: the store is on 1.4 again and every bug is back. */

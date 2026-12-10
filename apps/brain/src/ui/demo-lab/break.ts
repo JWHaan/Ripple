@@ -31,6 +31,7 @@ export interface BreakHost {
   loadStore(): Promise<StoreView | null>;
   placeOrder(customer: string, triggers: readonly string[], projectKey: string): Promise<OrderResult>;
   shipFix(issueKey: string): Promise<StoreResult>;
+  signInAs(engineer: string): Promise<StoreResult>;
   resetStore(): Promise<StoreResult>;
   /** The lab changed (a new issue): the rest of the page refreshes from this view. */
   labChanged(result: DemoLabResult): void;
@@ -223,6 +224,15 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
       set({ shipping: false, notice: { ok: false, message: 'Reprobase could not be reached. Try again.' } });
     }
   };
+  const signInAs = async (engineer: string): Promise<void> => {
+    if (state.shipping || engineer === state.view?.signedInAs) return;
+    set({ shipping: true, notice: null });
+    try {
+      afterStore(await host.signInAs(engineer));
+    } catch {
+      set({ shipping: false, notice: { ok: false, message: 'Reprobase could not be reached. Try again.' } });
+    }
+  };
   const resetStore = async (): Promise<void> => {
     if (state.shipping) return;
     set({ shipping: true, notice: null, ...resetRun() });
@@ -362,7 +372,22 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
       }),
     ];
     if (live.fixes.length > 0) head.push(btn('Reset store to 1.4', () => void resetStore(), 'ghost small', { 'data-key': 'reset-store' }, state.shipping || busy()));
-    const children: Child[] = [h('div', { className: 'live-head' }, head)];
+    const me = view.engineers.find((engineer) => engineer.id === view.signedInAs);
+    const lead = view.engineers.find((engineer) => engineer.canShip);
+    const who = h('div', { className: 'signed-in', attrs: { role: 'group', 'aria-label': 'Signed in as' } }, [
+      h('span', { className: 'kicker', text: 'Signed in as' }),
+      ...view.engineers.map((engineer) =>
+        btn(
+          [h('span', { className: 'who-name', text: engineer.name }), h('span', { className: 'faint', text: ` · ${engineer.role}` })],
+          () => void signInAs(engineer.id),
+          `who${engineer.id === view.signedInAs ? ' on' : ''}`,
+          { 'aria-pressed': String(engineer.id === view.signedInAs), 'data-key': `who-${engineer.id}` },
+          state.shipping,
+        ),
+      ),
+      h('span', { className: `who-can${me?.canShip === true ? ' yes' : ' no'}`, text: me?.canShip === true ? 'Can ship fixes to production' : `Can see which runs pass and fail, cannot ship${lead === undefined ? '' : ` (only ${lead.name} can)`}` }),
+    ]);
+    const children: Child[] = [who, h('div', { className: 'live-head' }, head)];
     if (state.notice !== null) children.push(h('p', { className: `live-notice${state.notice.ok ? '' : ' bad'}`, text: state.notice.message, attrs: { role: 'status' } }));
     const open = view.tickets.filter((ticket) => ticket.bug !== null);
     if (open.length > 0) {
@@ -372,8 +397,10 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
           if (ticket.shipped) row.push(h('span', { className: 'tag good', text: 'Fix live' }));
           else if (ticket.capsuleId === null) row.push(h('span', { className: 'faint', text: 'Press Reproduce on the ticket first' }), btn('Open', () => host.openIssue(ticket.url), 'ghost small', { 'data-key': `open-${ticket.issueKey}` }));
           else {
-            row.push(btn('Ship the fix', () => void ship(ticket.issueKey), 'go small', { 'data-key': `ship-${ticket.issueKey}` }, state.shipping));
-            if (ticket.fixCommand !== null) row.push(h('span', { className: 'faint' }, ['or run ', h('code', { text: ticket.fixCommand }), ' in a terminal']));
+            const allowed = me?.canShip === true;
+            row.push(btn('Ship the fix', () => void ship(ticket.issueKey), 'go small', { 'data-key': `ship-${ticket.issueKey}`, ...(allowed ? {} : { title: `Only ${lead?.name ?? 'the code owner'} can ship` }) }, state.shipping || !allowed));
+            if (!allowed) row.push(h('span', { className: 'faint', text: `Only ${lead?.name ?? 'the code owner'} (code owner) can ship. Open the ticket to see which runs pass and fail.` }), btn('Open', () => host.openIssue(ticket.url), 'ghost small', { 'data-key': `open-${ticket.issueKey}` }));
+            else if (ticket.fixCommand !== null) row.push(h('span', { className: 'faint' }, ['or run ', h('code', { text: ticket.fixCommand }), ' in a terminal']));
           }
           return h('li', {}, row);
         })),

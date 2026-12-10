@@ -7,7 +7,7 @@ import { decodeValue, errorMessage, parseAccountId, type AccountId } from '@ripp
 import { BUILDER_MAX_SEED } from '@ripple/demo-saas';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { builderView, demoCheckout, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
+import { builderView, demoCheckout, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, signInAs, storeView, surprise, type DemoLabDeps } from '../demo-lab.ts';
 import type { DemoLabResolverApi, DemoLabResult, DemoLabView } from '../ui-contract.ts';
 import { demoLabSource } from '../demo-lab.ts';
 import { capsuleDepsFor, currentMode } from './capsule-store.ts';
@@ -133,6 +133,17 @@ const resolver = new Resolver()
       return result;
     } catch (cause) {
       console.error('demo lab shipFix failed', errorMessage(cause));
+      return { ok: false, message: 'Reprobase hit an internal error.', store: null };
+    }
+  })
+  .define<unknown, DemoLabResolverApi['signInAs']['result']>('signInAs', async ({ context, payload }) => {
+    const decoded = decodeValue(z.object({ engineer: z.string().min(1).max(40) }), payload);
+    if (viewerOf(context) === null) return { ok: false, message: NOT_SIGNED_IN, store: null };
+    if (!decoded.ok) return { ok: false, message: 'Unreadable engineer.', store: null };
+    try {
+      return await signInAs(await deps(), decoded.value.engineer);
+    } catch (cause) {
+      console.error('demo lab signInAs failed', errorMessage(cause));
       return { ok: false, message: 'Reprobase hit an internal error.', store: null };
     }
   })

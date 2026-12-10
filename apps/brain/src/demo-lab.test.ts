@@ -4,7 +4,7 @@ import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKe
 import { CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, generatePopulation, TRIGGERS, type BugId } from '@ripple/demo-saas';
 import { OFFLINE_PAYMENTS, STORE_TRIGGERS, storeCustomer, triggerId } from '@ripple/store';
 import { panelView, runCapsuleJob, startReproduce } from './capsules.ts';
-import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, runScenario, seedDemo, shipFix, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
+import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, runScenario, seedDemo, shipFix, signInAs, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore, type FakeJira } from './testing/capsule-fakes.ts';
 import type { BuilderState, DemoLabView } from './ui-contract.ts';
 
@@ -346,6 +346,50 @@ test('a store fix ships only once its capsule passes on 1.5, then the same order
   assert.equal((await storeView(h.deps)).live.build, '1.4+PAY-1');
   assert.match((await resetDemo(h.deps)).message, /back on 1\.4/);
   assert.equal((await storeView(h.deps)).live.build, '1.4');
+});
+
+test('only the lead engineer can ship: a junior sees the ticket and its runs but is refused, from the page and the terminal', async () => {
+  const h = harness();
+  assert.ok(payCustomer !== undefined);
+  // Before anyone picks, the lead is signed in.
+  const first = await storeView(h.deps);
+  assert.equal(first.signedInAs, 'lead');
+  assert.deepEqual(first.engineers.map((engineer) => [engineer.id, engineer.canShip]), [['junior', false], ['lead', true]]);
+
+  const junior = await signInAs(h.deps, 'junior');
+  assert.ok(junior.ok);
+  assert.equal(junior.store?.signedInAs, 'junior');
+  assert.match(junior.message, /cannot ship/);
+  assert.equal((await signInAs(h.deps, 'cto')).ok, false);
+  assert.equal((await storeView(h.deps)).signedInAs, 'junior');
+
+  // The junior can still break the store, file the ticket and reproduce it.
+  const order = await placeOrder(h.deps, { customer: payCustomer.id, triggers: [WIFI, DOUBLE], projectKey: 'SUP' }, JUDGE);
+  assert.ok(order.issueKey !== null);
+  const key = keyOf(order.issueKey);
+  await startReproduce(h.deps.capsules, key, JUDGE);
+  await drain(h);
+  const panel = await panelView(h.deps.capsules, key);
+  assert.equal(panel.status, 'CAPSULE');
+
+  for (const via of ['page', 'terminal'] as const) {
+    const refused = await shipFix(h.deps, key, via);
+    assert.equal(refused.ok, false);
+    assert.match(refused.message, /Jamie .*cannot ship.*Only Alex, the code owner, can ship/);
+    assert.equal(refused.store?.live.build, '1.4');
+    assert.deepEqual(await h.deps.lab.getShipped(), []);
+  }
+
+  // The lead ships the same ticket.
+  assert.ok((await signInAs(h.deps, 'lead')).ok);
+  const shipped = await shipFix(h.deps, key, 'page');
+  assert.ok(shipped.ok, shipped.message);
+  assert.equal(shipped.store?.live.build, '1.4+PAY-1');
+
+  // Switching back to the junior keeps what shipped; a reset still works for anyone.
+  await signInAs(h.deps, 'junior');
+  assert.equal((await storeView(h.deps)).live.build, '1.4+PAY-1');
+  assert.equal((await resetStore(h.deps)).store?.live.build, '1.4');
 });
 
 test('filed, escalated and seeded issues carry no customer personal data or secrets', async () => {

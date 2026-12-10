@@ -67,16 +67,46 @@ select {
   border: 1px solid currentcolor;
 }
 
-.status[data-status='failing'] {
-  color: var(--warn);
+/* Solid red while the capsule still reproduces the bug, solid green once it no longer does. */
+.status[data-status='failing'],
+.status[data-status='regressed'] {
+  background: #c9372c;
+  border-color: #c9372c;
+  color: #ffffff;
 }
 
 .status[data-status='fixed'] {
-  color: var(--ok);
+  background: #1f845a;
+  border-color: #1f845a;
+  color: #ffffff;
 }
 
-.status[data-status='regressed'] {
-  color: var(--danger);
+.status[data-status='failing'] strong::before,
+.status[data-status='regressed'] strong::before {
+  content: '✕ ';
+}
+
+.status[data-status='fixed'] strong::before {
+  content: '✓ ';
+}
+
+.reruns .passes,
+.reruns .fails_same,
+.reruns .fails_other {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-weight: 650;
+}
+
+.reruns .passes {
+  background: #1f845a;
+}
+
+.reruns .fails_same,
+.reruns .fails_other {
+  background: #c9372c;
 }
 
 .shrink .count {

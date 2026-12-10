@@ -282,7 +282,18 @@ export interface StoreCheckout {
   readonly invoice: { readonly number: string; readonly lines: readonly { readonly label: string; readonly usdCents: number }[] };
 }
 
+/** A demo engineer the Demo Lab can be signed in as. Only one who canShip may ship a fix. */
+export interface EngineerView {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly canShip: boolean;
+}
+
 export interface StoreView {
+  readonly engineers: readonly EngineerView[];
+  /** The id of the engineer signed in now. */
+  readonly signedInAs: string;
   readonly scenario: string;
   readonly customers: readonly { readonly id: string; readonly label: string; readonly plan: string; readonly checkout?: StoreCheckout }[];
   readonly triggers: readonly { readonly id: string; readonly label: string }[];
@@ -336,6 +347,8 @@ export interface DemoLabResolverApi {
   readonly placeOrder: { readonly payload: { readonly customer: string; readonly triggers: readonly string[]; readonly projectKey: string }; readonly result: OrderResult };
   /** Ships the fix for a store ticket once its capsule passes on 1.5. */
   readonly shipFix: { readonly payload: { readonly issueKey: string }; readonly result: StoreResult };
+  /** Signs the Demo Lab in as another demo engineer; only the code owner can ship. */
+  readonly signInAs: { readonly payload: { readonly engineer: string }; readonly result: StoreResult };
   /** Takes every shipped fix back out: the store is on 1.4 again. */
   readonly resetStore: { readonly payload: Record<string, never>; readonly result: StoreResult };
 }

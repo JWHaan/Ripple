@@ -55,6 +55,7 @@ const store = createBreakTheStore({
   loadStore: () => call('getStore', {}),
   placeOrder: (customer, triggers, projectKey) => call('placeOrder', { customer, triggers, projectKey }),
   shipFix: (issueKey) => call('shipFix', { issueKey }),
+  signInAs: (engineer) => call('signInAs', { engineer }),
   resetStore: () => call('resetStore', {}),
   labChanged: (result) => {
     lab = result.view;
