@@ -1,7 +1,7 @@
 # Running the whole demo
 
 How to run Ripple and Reprobase end to end on a laptop, the click-through, how to reset, and
-an honest list of what is done and what is not. Written for the `sandeepan-final` branch.
+an honest list of what is done and what is not. Written for `main`.
 
 ## What you get
 
@@ -19,7 +19,7 @@ Needs Node 24 or newer.
 node -v                      # must print v24.x or newer
 npm ci
 npm run build
-npm test                     # expect: 857 pass, 0 fail
+npm test                     # expect: 858 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -132,15 +132,23 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 857 pass, 0 fail (`npm test`).
+- **Tests:** 858 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 
-- **Not deployed.** None of PR 10 or the engineer roles is deployed to any Forge environment. The
-  development environment last had Brain deployed on 2026-12-09 and Gate on 2026-12-02;
-  production on 2026-12-03. Without a running tunnel, the Jira and Bitbucket sites run that older
-  code. One Brain manifest description changed and needs a development deploy to show.
-- **Not merged to `main`.** This branch is the PR 10 branch plus the demo board and this guide.
+- **Deployed to development only.** Brain 3.10.0 (`main` at `a11d566`) is on the development
+  environment of `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store,
+  escalation, Reproduce in 3.4 s inside Forge, Run on 1.5, and Rovo explaining the capsule
+  ([platform-checks.md](platform-checks.md)). The wording fixes from that run are not deployed
+  yet. Gate was last deployed to development on 2026-12-02 and needs a major version upgrade for
+  `read:pipeline:bitbucket`. Production still runs the 2026-12-03 build.
+- **Not yet tried on a fresh install.** The dev site had used the app before, so whether a
+  first install shows an "Allow access" prompt, and the three clean installs under three minutes,
+  are still to do.
+- **Rovo:** only "explain the capsule" (`get-capsule`) was tried on the site; `list-capsules` and
+  `rerun-capsule` were not.
+- **The trouble menu does not say "simulated".** The Break the store items are labelled as plain
+  trouble; the issue and the capsule panel do say "simulated".
 - **The engineer picker is a demo stand-in.** It is not tied to Atlassian accounts or Jira
   permissions: anyone on the page can switch to Alex. It only exists in Demo Lab mode.
 - **The two halves are not joined.** Shipping in the Demo Lab does not require the sign-offs on
@@ -151,7 +159,7 @@ Never use the production environment for this, and never `forge deploy` without
   and its status pill can still say "Cleared" while the merge is blocked.
 - **The agent `inspect` route does not use the live roster check yet.** It still reads the
   snapshot decision (noted in PR 10).
-- **A leftover remote branch.** `claude/close-v3-v8-live-roster` duplicates the PR 10 commit and
-  can be deleted.
+- **A leftover remote branch.** `claude/project-thread-z5o60p` is still on the remote and can be
+  deleted once the team agrees.
 - **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.1.0 is out). npm 11 skips
   install scripts for `keytar` and `cloudflared`; the tunnels worked without them.
