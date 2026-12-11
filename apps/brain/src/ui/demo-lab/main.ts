@@ -126,8 +126,8 @@ function liveBanner(): HTMLElement {
 
 function howTo(): HTMLElement {
   const steps = [
-    'Break the store above: pick a customer, add trouble, press Pay. When it breaks, pick a project and the customer’s ticket is filed in Jira.',
-    'Open the ticket and press Reproduce in the Reprobase panel. It shrinks 15 to 30 differences from a healthy customer down to the 3 that cause the bug, proves each one is needed, and counts the other customers exposed.',
+    'Break the store above: pick a customer, add trouble, press Pay. When it breaks, the customer’s ticket is filed in Jira by itself (the first time, pick the project it goes to).',
+    'Open the ticket and press Reproduce in the Reprobase panel. It shrinks 15 to 35 differences from a healthy customer down to the 3 that cause the bug, proves each one is needed, and counts the other customers exposed.',
     'Press Run on 1.5: the capsule turns Fixed. Run on 1.4: Regressed.',
     'Want more? Seed demo opens prepared tickets for Ledgerly’s approval and export bugs, and the Tenant Builder lets you build a customer setting by setting.',
   ];
