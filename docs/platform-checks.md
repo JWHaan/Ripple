@@ -219,4 +219,4 @@ npm run verify
   - **Found: the Demo Lab forgot the project after a reload.** It was kept only in page memory, so
     after a reload a failing order was not filed until someone picked the project again, from a list
     of every project on the site. Fixed in the commit after this note: on load it picks the project
-    of the newest demo issue, or the only project there is. Not deployed yet.
+    of the newest demo issue, or the only project there is. Deployed as Brain 3.12.0; after a reload the Demo Lab picked "Sales (SALES)" by itself.
