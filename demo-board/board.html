@@ -1,0 +1,26 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#f4f5f7;font:14px system-ui,sans-serif;min-width:1280px;height:100vh;overflow:hidden}
+#bar{background:#0c66e4;color:#fff;padding:8px 16px;display:flex;align-items:center;gap:14px;height:28px}
+#bar b{font-size:15px}
+#merge{margin-left:auto;padding:4px 12px;border-radius:4px;font-weight:600;max-width:520px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ok{background:#1f845a}.no{background:#c9372c}
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px;height:calc(100vh - 52px);box-sizing:border-box}
+.col{background:#fff;border:1px solid #dcdfe4;border-radius:6px;display:flex;flex-direction:column;overflow:hidden}
+.who{padding:6px 10px;font-weight:700;border-bottom:1px solid #dcdfe4;background:#fafbfc}
+.who small{display:block;font-weight:400;color:#626f86}
+iframe{border:0;flex:1;width:100%}
+#cap{position:absolute;left:0;right:0;bottom:0;background:rgba(9,30,66,.92);color:#fff;font:600 20px system-ui;padding:12px 20px;display:none}
+</style></head><body>
+<div id="bar"><b>Bitbucket · PR #7</b><span>fix/SUP-1-charged-twice → main</span><button onclick="fetch('/ctl/remove-bea').then(refreshAll)">Remove Bea from Billing team</button><button onclick="fetch('/ctl/push').then(refreshAll)">Uma pushes a new commit</button><button onclick="refreshAll()">Refresh</button><div id="merge">merge check…</div></div>
+<div id="grid">
+<div class="col"><div class="who">Uma<small>wrote the fix (PR author)</small></div><iframe id="f-uma" src="/panel/?as=712020:uma"></iframe></div>
+<div class="col"><div class="who">Bea<small>Billing team</small></div><iframe id="f-bea" src="/panel/?as=712020:bea"></iframe></div>
+<div class="col"><div class="who">Bo<small>Billing project lead</small></div><iframe id="f-bo" src="/panel/?as=712020:bo"></iframe></div>
+<div class="col"><div class="who">Pia<small>Customer Portal lead</small></div><iframe id="f-pia" src="/panel/?as=712020:pia"></iframe></div>
+</div><div id="cap"></div>
+<script>
+async function poll(){const r=await (await fetch('/ctl/merge')).json();const m=document.getElementById('merge');m.textContent=(r.success?'✓ Merge allowed · ':'✕ Merge blocked · ')+r.message.replace(/^\[\w+\] /,'');m.className=r.success?'ok':'no';}
+window.refreshAll=async()=>{for(const f of document.querySelectorAll('iframe'))f.contentWindow.location.reload();await poll();};
+window.caption=(t)=>{const c=document.getElementById('cap');c.textContent=t;c.style.display=t?'block':'none';};
+poll();
+</script></body></html>

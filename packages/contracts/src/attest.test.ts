@@ -5,15 +5,17 @@ import { test } from 'node:test';
 import {
   NonCanonicalFactsError,
   attest,
+  attestRosterCheck,
   attestationHolds,
   canonicalDecisionProblem,
   canonicalFactsProblem,
   canonicalText,
+  rosterCheckAttested,
   sealOf,
   stableJson,
   type AttestedFacts,
 } from './attest.ts';
-import { acceptRiskRequestSchema, decisionSchema } from './schemas.ts';
+import { acceptRiskRequestSchema, decisionSchema, rosterCheckRequestSchema, rosterCheckResponseSchema } from './schemas.ts';
 import type { SigningKey } from './signing.ts';
 import type { AccountId, AnalysisKey, CommitSha, IsoTimestamp, JiraIssueKey, RepoUuid, SpaceKey, WorkspaceUuid } from './types.ts';
 
@@ -154,4 +156,26 @@ test('what a person types is canonicalised once, on the way in; what was atteste
   });
   assert.ok(decoded.success);
   assert.equal(decoded.data.type === 'RISK_ACCEPTED' && decoded.data.justification, 'Fallback keeps v1 tokens valid. ');
+});
+
+test('roster check (V3/V8): an answer seals and verifies, survives the wire decoder, and binds its nonce', () => {
+  const facts = {
+    key: ANALYSIS,
+    nonce: '6f1c2a40-9b7e-4d3a-8c55-0e2f4b6a8d10',
+    checkedAt: '2026-11-26T10:05:00.000Z' as IsoTimestamp,
+    results: [{ spaceKey: 'MPLAT' as SpaceKey, accountId: '712020:mia' as AccountId, status: 'MEMBER' as const }],
+  };
+  const response = { v: 'v1' as const, ...facts, attestation: attestRosterCheck(facts, KEY) };
+  assert.equal(rosterCheckAttested(response, [KEY]), true);
+  const decoded = rosterCheckResponseSchema.safeParse(JSON.parse(JSON.stringify(response)));
+  assert.ok(decoded.success);
+  assert.equal(rosterCheckAttested(decoded.data, [KEY]), true, 'decoding leaves a canonical answer as it was');
+  assert.equal(rosterCheckAttested({ ...response, nonce: `${facts.nonce.slice(0, -1)}1` }, [KEY]), false);
+  // Gate may ask about at most every space at its highest approval count, and must ask about someone.
+  const signer = { spaceKey: 'MPLAT', accountId: '712020:mia' };
+  const ask = (signers: object[]) => rosterCheckRequestSchema.safeParse({ v: 'v1', key: ANALYSIS, nonce: facts.nonce, signers }).success;
+  assert.equal(ask([signer]), true);
+  assert.equal(ask([]), false);
+  assert.equal(ask(Array.from({ length: 125 }, () => signer)), true);
+  assert.equal(ask(Array.from({ length: 126 }, () => signer)), false);
 });

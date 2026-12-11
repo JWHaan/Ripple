@@ -458,14 +458,28 @@ button.pay {
   font-size: 16px;
 }
 
+/* A result reads at a glance: solid red when the payment broke, solid green when it went through. */
 .result.bad {
-  background: var(--bad-bg);
-  color: var(--bad-ink);
+  background: #c9372c;
+  color: #ffffff;
 }
 
 .result.good {
-  background: var(--good-bg);
-  color: var(--good-ink);
+  background: #1f845a;
+  color: #ffffff;
+}
+
+.result strong::before {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.result.bad strong::before {
+  content: '✕';
+}
+
+.result.good strong::before {
+  content: '✓';
 }
 
 .cause {
@@ -743,4 +757,46 @@ button.go {
 
 .fixed-note {
   font-weight: 600;
+}
+
+/* Who is signed in: only the code owner may ship. */
+.signed-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+button.who {
+  border-radius: 999px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 4px 12px;
+  min-height: 36px;
+  font-weight: 400;
+}
+
+button.who.on {
+  border-color: var(--go);
+  background: var(--go-bg);
+}
+
+.who-name {
+  font-weight: 700;
+}
+
+.who-can {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.who-can.yes {
+  color: var(--good-ink);
+}
+
+.who-can.no {
+  color: var(--bad-ink);
 }

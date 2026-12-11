@@ -7,7 +7,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { SigningKey } from './signing.ts';
-import type { AnalysisKey, Attestation, CompleteVerdict, Decision, Verdict } from './types.ts';
+import type { AnalysisKey, Attestation, CompleteVerdict, Decision, RosterCheckResponse, Verdict } from './types.ts';
 
 /** JSON with object keys in a fixed order, so both sides hash identical bytes. */
 export function stableJson(value: unknown): string {
@@ -200,4 +200,56 @@ export function verdictAttested(verdict: CompleteVerdict, keys: readonly Signing
   const key = keys.find((candidate) => candidate.id === attestation?.keyId);
   if (canonicalVerdictProblem(verdict) !== null) return false;
   return attestation !== undefined && key !== undefined && sealMatches('attestation', { type: 'VERDICT', verdict: facts }, key, attestation.mac);
+}
+
+/** Everything a live roster answer binds: which commit, which request, when, and every result. */
+export type RosterCheckFacts = Omit<RosterCheckResponse, 'v' | 'attestation'>;
+
+function rosterCheckPayload({ key, nonce, checkedAt, results }: RosterCheckFacts): unknown {
+  return {
+    type: 'ROSTER_CHECK',
+    key: bare(key),
+    nonce,
+    checkedAt,
+    results: results.map(({ spaceKey, accountId, status }) => ({ spaceKey, accountId, status })),
+  };
+}
+
+/** Why a roster answer is not in canonical form, or null. Checked before signing and before verifying. */
+export function canonicalRosterCheckProblem(facts: RosterCheckFacts): string | null {
+  const checks: [string, unknown, RegExp][] = [
+    ['key.workspaceUuid', facts.key.workspaceUuid, CANONICAL.uuid],
+    ['key.repoUuid', facts.key.repoUuid, CANONICAL.uuid],
+    ['key.headSha', facts.key.headSha, CANONICAL.sha],
+    ['checkedAt', facts.checkedAt, CANONICAL.timestamp],
+  ];
+  facts.results.forEach((result, index) => {
+    checks.push(
+      [`results[${index}].spaceKey`, result.spaceKey, CANONICAL.spaceKey],
+      [`results[${index}].accountId`, result.accountId, CANONICAL.accountId],
+      [`results[${index}].status`, result.status, CANONICAL.enumValue],
+    );
+  });
+  for (const [name, value, rule] of checks) {
+    if (typeof value !== 'string' || !rule.test(value)) return `${name} is not in canonical form`;
+  }
+  return null;
+}
+
+/**
+ * RIPPLE-V3/V8: Brain's answer to "is each of these signers on their space's live roster now?".
+ * Sealed so that Gate acts only on an answer the paired Brain gave to this very request.
+ */
+export function attestRosterCheck(facts: RosterCheckFacts, key: SigningKey): Attestation {
+  const problem = canonicalRosterCheckProblem(facts);
+  if (problem !== null) throw new NonCanonicalFactsError(`refusing to attest: ${problem}`);
+  return { keyId: key.id, mac: sealOf('attestation', rosterCheckPayload(facts), key) };
+}
+
+/** Fails closed on an unknown key, a non-canonical answer or a MAC that does not match. */
+export function rosterCheckAttested(response: RosterCheckResponse, keys: readonly SigningKey[]): boolean {
+  const { attestation, v: _v, ...facts } = response;
+  const key = keys.find((candidate) => candidate.id === attestation.keyId);
+  if (key === undefined || canonicalRosterCheckProblem(facts) !== null) return false;
+  return sealMatches('attestation', rosterCheckPayload(facts), key, attestation.mac);
 }

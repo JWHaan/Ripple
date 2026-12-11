@@ -16,6 +16,8 @@ import type {
   PrRef,
   RepoUuid,
   Result,
+  RosterCheckRequest,
+  RosterCheckResponse,
   SigningKey,
   SpaceKey,
   WorkspaceUuid,
@@ -111,6 +113,8 @@ export interface BrainClient {
   analyze(request: AnalyzeRequest): Promise<Result<AnalyzeResponse, CallError>>;
   signoff(request: SignoffRequest): Promise<Result<SignoffResponse, CallError>>;
   acceptRisk(request: AcceptRiskRequest): Promise<Result<AcceptRiskResponse, CallError>>;
+  /** RIPPLE-V3/V8: is each signer still on their space's live roster? Asked at every passing merge check. */
+  rosterCheck(request: RosterCheckRequest): Promise<Result<RosterCheckResponse, CallError>>;
 }
 
 export interface GateDeps {

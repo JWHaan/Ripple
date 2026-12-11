@@ -17,7 +17,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ok, parseAccountId, parseJiraIssueKey, type AccountId } from '@ripple/contracts';
 import { linkTenant, panelView, rerunCapsule, runCapsuleJob, startReproduce, type CapsuleDeps } from '../../apps/brain/src/capsules.ts';
-import { builderView, demoCheckout, demoLabSource, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, storeView, surprise, type DemoLabDeps } from '../../apps/brain/src/demo-lab.ts';
+import { builderView, demoCheckout, demoLabSource, demoStore, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, seedDemo, shipFix, signInAs, storeView, surprise, type DemoLabDeps } from '../../apps/brain/src/demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore } from '../../apps/brain/src/testing/capsule-fakes.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -72,6 +72,7 @@ const handlers: Record<string, Record<string, Handler>> = {
     getStore: () => storeView(deps),
     placeOrder: (p) => placeOrder(deps, { customer: String(p['customer']), triggers: (p['triggers'] as string[]) ?? [], projectKey: String(p['projectKey'] ?? '') }, viewer),
     shipFix: (p) => shipFix(deps, String(p['issueKey'] ?? ''), 'page'),
+    signInAs: (p) => signInAs(deps, String(p['engineer'] ?? '')),
     resetStore: () => resetStore(deps),
   },
   capsule: {

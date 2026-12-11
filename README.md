@@ -1,9 +1,9 @@
 # Ripple
 
 ![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
-![Unit tests](https://img.shields.io/badge/unit%20tests-838%2F838%20passing-2EA44F)
-![Verification battery](https://img.shields.io/badge/verification%20battery-178%2F178%20passing-2EA44F)
-![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-108%2F108%20passing-2EA44F)
+![Unit tests](https://img.shields.io/badge/unit%20tests-857%2F857%20passing-2EA44F)
+![Verification battery](https://img.shields.io/badge/verification%20battery-184%2F184%20passing-2EA44F)
+![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-128%2F128%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 > **Agents decide what; deterministic code decides whether.**
@@ -18,6 +18,7 @@ No LLM output is read on the merge path.
 |---|---|
 | **Judge quickstart** | [INSTALL.md](INSTALL.md): two installs, one pairing paste, one test pull request |
 | **Judging Reprobase** | [Jira only, about 3 minutes](INSTALL.md#reprobase-jira-only-about-3-minutes): install Ripple Brain, open **Apps → Reprobase Demo Lab**, break the store |
+| **Run the whole demo locally** | [docs/run-the-demo.md](docs/run-the-demo.md): Demo Lab, engineer roles, the sign-off board, dev tunnels, what is done and what is not |
 | **Install Ripple Brain (Jira)** | [Production install link](https://developer.atlassian.com/console/install/439e8084-83f3-4a9c-ac2f-fd37ade55231?signature=AYABeFhS2%2Fy24SMLkwPoaIUpb0oAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBa93wtjQe6H6uiOjcm3e1GwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDFEiwjqnVtsWc15pNgIBEIA7Pii3gqtsikamIQvcjdyXZ74rMUEZjPG1ZD6TcV0Qo5MGEMq8bXmoT5bkl%2Fd0n61n6QfVySDMvlcZq%2FcAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGo7XOXSGS2eiEzlZM88nH0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMTJOi29D0nrFUQOOHAgEQgDvfbZLiULzDG1qVvb4Ef5PRQxRatv8VP8cegh0UAHlopLZk2Ah34zNTT5GJ4ms48tR8y6QoHvBYrIiYdAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARYwfjfl4LxcXljzr5ABGJMAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwwQ5aph5deU7akEgECARCAO1Th9wJPmL7k1VCJxXkUm56iGo%2Fx1NZTIYoT%2BU%2FJ8RWqZU1offIaFSw6VVQYncLlyfRWpIh5MNrNbb3oAgAAAAAMAAAQAAAAAAAAAAAAAAAAAD2uoCBzjWW04brlQ%2BMYXwT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKjZufjgaqJVb3Embvh%2FpNxT7zqtScQz9gQOyPLt6dJ6QALxO86Ucy9gJp3YIhp5q7d573OJBlJQFUJhJ7DUd5%2FJ60%3D&product=jira) |
 | **Install Ripple Gate (Bitbucket)** | [Production install link](https://developer.atlassian.com/console/install/0714660c-88e4-4b45-970c-3d0e586e0e16?signature=AYABeH%2B4zdN3x5NrUOZLPSt%2BJuMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBmaMTupMMXtMzCWS6kw730wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDEF9vKfcU8YZauVMMAIBEIA7EaJ7W%2B%2FF6EH0HjWc5i2HaNoC9XKrGkiZzWwHykWOxc7adKReaMf8LqZr3aWJmAXLMcgecs86rsjtH98AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH3YyiRNYRujcEt26C%2FGxC0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMr72fyjPO1oCRfhcrAgEQgDt4KeiaBBNX9cRUpGzU%2BKejI6Wjhom3fAkmVJw1ryaj3zin7YwSSxWgla%2BO62oMM%2BZ13N2jwHCiRK9F7gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQn0AHBdmnxVOPR0UrSZqncAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6qx7JagK75uOuVk4CARCAOz8q2qTMhx8MUcxAQUXzs7uyWhThXMZgiz%2BewYU72teZladAbd%2FgGjQ5n4AmnZo7c7Jswrny0yha%2B36VAgAAAAAMAAAQAAAAAAAAAAAAAAAAALye88aITVHww53MwnpKyKf%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJjn1HJdkA8U1NHivbK8WoaJ3IWbacd629TN2OIxXb7cnZRJTyr57yYiFxXHeDGO%2BUsAWL%2F38qAxCKj7s9lA4cOZts%3D&product=bitbucket) |
 | **Agent interface** | [docs/agents.md](docs/agents.md) |
@@ -227,10 +228,9 @@ VERDICT        P = { type: "VERDICT", verdict }   the whole verdict: findings, a
 
 ### Fail-closed merge evaluation
 
-The Bitbucket merge check ([`merge-check.ts`](apps/gate/src/merge-check.ts)) never calls an LLM
-and, for a commit already decided, never calls Brain. It reads the stored record for the PR's
-current head SHA from Forge KVS, re-verifies every MAC and every signer's authority, derives a gate
-state, and maps it through one constant table
+The Bitbucket merge check ([`merge-check.ts`](apps/gate/src/merge-check.ts)) never calls an LLM.
+It reads the stored record for the PR's current head SHA from Forge KVS, re-verifies every MAC and
+every signer's authority, derives a gate state, and maps it through one constant table
 ([`types.ts`](apps/gate/src/types.ts)):
 
 ```ts
@@ -250,6 +250,20 @@ Any integrity failure overrides the table and fails the check with a named reaso
 (a validly MACed sign-off from someone off the attested roster), `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER`
 (a required space's roster is not `VERIFIED`). An unseen or stale commit stays `ANALYSIS_PENDING`
 until a verdict is stored, so trigger lag or a slow LLM cannot let it through.
+
+**Live roster at merge time (V3, V8).** A record that would pass on sign-offs (`CLEARED`) is not
+taken on trust. Gate sends Brain the counted signers with a fresh nonce (`POST /v1/roster-check`);
+Brain resolves each space's roster live, as at sign time, and answers `MEMBER`, `REVOKED` or
+`UNVERIFIABLE` per signer, sealed under `K` together with the commit key and the nonce. Gate passes
+only if that answer verifies, is for this commit and this check, and lists every signer as
+`MEMBER`. Everything else fails closed: `BLOCKED: SIGNER_REVOKED` (a signer has left),
+`BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER` (a live roster could not be verified),
+`BLOCKED: LIVE_ROSTER_UNAVAILABLE` (Brain could not be reached or refused), and
+`BLOCKED: ATTESTATION_INVALID` (a forged, edited or replayed answer). The outcome is a pure function
+of the stored record, `K` and Brain's sealed answer ([`liveRosterFailure`](apps/gate/src/merge-check.ts)).
+Records that do not pass on sign-offs (pending, failed, still waiting, or an accepted risk) do not
+ask. A commit that has not changed state since its last check therefore still costs one Brain call
+per merge check once it is `CLEARED`.
 
 The Forge LLM writes only the impact narrative shown to humans. Any claim it makes about a space
 Brain did not resolve is dropped ([`narrative.ts`](apps/brain/src/narrative.ts)), and no gate state
@@ -319,8 +333,9 @@ Their open gaps are named `[KNOWN GAP ADV-…]` the same way.
 
 | Id | Attack | Fix | Result |
 |---|---|---|---|
-| **V3** | A signer removed from the downstream team keeps signing on the roster cached in the verdict | Brain re-resolves the **live** roster at sign time ([`ownership.ts`](apps/brain/src/ownership.ts) `liveMembership`) | `SIGNER_REVOKED`; `UNVERIFIABLE_DOWNSTREAM_OWNER` if the live roster cannot be resolved |
+| **V3** | A signer removed from the downstream team keeps signing, or keeps a signature counting, on the roster cached in the verdict | Brain re-resolves the **live** roster at sign time ([`ownership.ts`](apps/brain/src/ownership.ts) `liveMembership`), and again for every counted signer **at every merge check** ([`roster-check.ts`](apps/brain/src/roster-check.ts), [`merge-check.ts`](apps/gate/src/merge-check.ts) `decideLive`) | `SIGNER_REVOKED` at sign time; `BLOCKED: SIGNER_REVOKED` at merge time; `UNVERIFIABLE_DOWNSTREAM_OWNER` or `LIVE_ROSTER_UNAVAILABLE` if the live roster cannot be resolved or Brain cannot be asked |
 | **V5** | A genuinely MACed sign-off from someone off the roster (faulty Brain, or a planted storage record) | Gate checks every sign-off against the roster in **its own attested verdict**, on receipt and at every merge check ([`state.ts`](apps/gate/src/state.ts) `signerUnauthorized`) | 403 / `BLOCKED: ATTESTATION_SIGNER_UNAUTHORIZED` |
+| **V8** | A signature already given keeps counting after its signer leaves the team | The merge check asks Brain, with a fresh nonce, whether each counted signer is still on their space's live roster; the answer is sealed under `K` with the commit key and nonce, and anything but a verified `MEMBER` for every signer blocks ([`merge-check.ts`](apps/gate/src/merge-check.ts) `liveRosterFailure`) | `BLOCKED: SIGNER_REVOKED` from the first merge check after they leave; fails closed if Brain is unreachable |
 | **V6** | A second spelling of the same decision (CRLF, upper-case hex, trailing data) verifying under a different MAC | Canonical form enforced before MAC computation and before verification, for decisions and verdicts | 400 `INVALID_ATTESTATION_CANONICAL_FORM`; old non-canonical records fail closed |
 
 **Open, documented**
@@ -331,7 +346,6 @@ Their open gaps are named `[KNOWN GAP ADV-…]` the same way.
 | V2 | A private change in a contract file blocks | nothing | design limit, safe side |
 | V4 | Signatures count again if the branch is forced back to the signed commit | push access | by design: it is the commit that was signed |
 | V7 | Racing events can leave the head pointer on an older commit until the next event or merge check. A merge is never permitted by it | bad timing | liveness |
-| V8 | A signature already given keeps counting after its signer leaves the team | nothing | policy decision |
 
 **Accepted trust boundary.** Gate trusts the verdict Brain attested for a commit, rosters included,
 and no single decision beyond what that verdict allows. Author exclusion and risk-officer identity
@@ -389,6 +403,10 @@ calls a minute, client setup, Rovo agent): [`docs/agents.md`](docs/agents.md).
 - Overrides need a risk project, a status and at least one risk officer configured; until then
   nobody can override.
 - Re-pairing rotates `K`, so commits decided earlier must be pushed again.
+- A signed-off (`CLEARED`) commit asks Brain at every merge check whether its signers are still
+  owners. While Jira or the Teamwork Graph cannot answer, that commit cannot merge.
+- A commit whose signer has since left the team stays blocked; it does not reopen for a replacement
+  sign-off. Push a new commit, which is analysed against today's roster.
 - Forge storage makes editing an audit event detectable; it cannot prevent or prove a deletion.
 - Teamwork Graph is in Preview; newly linked teams can take a few minutes to appear.
 - Every downstream Jira project needs the configured consent issue type (default **Task**), or no

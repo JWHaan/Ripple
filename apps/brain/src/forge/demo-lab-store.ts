@@ -48,4 +48,10 @@ export const demoLabStore: DemoLabStore = {
   async putShipped(fixes: readonly ShippedFix[]): Promise<void> {
     await kvs.set(DEMO_LAB_STORAGE.shipped, fixes);
   },
+  async getEngineer(): Promise<string | null> {
+    return (await kvs.get<string>(DEMO_LAB_STORAGE.engineer)) ?? null;
+  },
+  async putEngineer(id: string): Promise<void> {
+    await kvs.set(DEMO_LAB_STORAGE.engineer, id);
+  },
 };

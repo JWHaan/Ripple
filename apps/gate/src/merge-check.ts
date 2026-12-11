@@ -8,17 +8,37 @@
  *   FAILED      the gate applies and is not satisfied (or its state cannot be established)
  *   INELIGIBLE  the gate does not apply to this pull request; merging is not blocked
  *
+ * RIPPLE-V3 / V8: a record that would pass on the strength of sign-offs is not taken on trust. Every
+ * counted signer is re-checked against their space's live roster in Brain at the moment the check
+ * runs (`decideLive`). A signer who has left is SIGNER_REVOKED; an answer Gate cannot get or cannot
+ * trust blocks too. The outcome is still a pure function of what was read: the record, the keys and
+ * Brain's sealed answer (`liveRosterFailure`).
+ *
  * Reprobase capsules (capsule-gate.ts) are a second check on the same head: once a branch pins a
  * capsule, the commit must also pass it on its own Pipelines run. Both must let the commit through.
  */
-import { analysisKeyString, errorMessage, verdictAttested, type AnalysisKey, type SigningKey } from '@ripple/contracts';
+import { randomUUID } from 'node:crypto';
+import {
+  CONTRACT_VERSION,
+  analysisKeyString,
+  err,
+  errorMessage,
+  rosterCheckAttested,
+  verdictAttested,
+  type AnalysisKey,
+  type CallError,
+  type Result,
+  type RosterCheckResponse,
+  type RosterCheckSigner,
+  type SigningKey,
+} from '@ripple/contracts';
 import { combineOutcomes, evaluateCapsules, type CapsuleCheck } from './capsule-gate.ts';
 import { appendAudit, auditDecisions, evaluateHead } from './intake.ts';
 import { prRefFromEvent } from './pr-hook.ts';
 import { signoffAttested, exceptionAttested } from './seals.ts';
 import type { GateDeps } from './ports.ts';
 import { approvalsOf, outstandingSpaceKeys, satisfied, signerUnauthorized } from './state.ts';
-import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse, PullRequestSnapshot } from './types.ts';
+import type { GateRecord, GateState, MergeCheckEvent, MergeCheckResponse, PullRequestSnapshot, SignoffRecord } from './types.ts';
 
 export type MergeCheckStatus = 'PASSED' | 'FAILED' | 'INELIGIBLE';
 
@@ -136,6 +156,99 @@ export function decide(record: GateRecord, keys: readonly SigningKey[], live: An
   }
 }
 
+/**
+ * The sign-offs a record passes on, which the live roster must still back. Only CLEARED passes on
+ * sign-offs: an accepted risk passes on the risk officer's decision, and every other state either
+ * fails already or needs no sign-off.
+ */
+export function signoffsToRecheck(record: GateRecord): readonly SignoffRecord[] {
+  return record.state === 'CLEARED' ? record.signoffs : [];
+}
+
+const signerId = (spaceKey: string, accountId: string): string => `${spaceKey}\n${accountId}`;
+
+function describeCallError(error: CallError): string {
+  switch (error.kind) {
+    case 'UNREACHABLE':
+      return `Jira could not be reached: ${error.message}`;
+    case 'REJECTED':
+      return `Jira refused the check (${error.code ?? `HTTP ${error.status}`}): ${error.message}`;
+    case 'MALFORMED_RESPONSE':
+      return `Jira's answer could not be read: ${error.message}`;
+  }
+}
+
+function listed(signoffs: readonly SignoffRecord[]): string {
+  return signoffs.map((signoff) => `${signoff.signer.displayName} (${signoff.spaceKey})`).join(', ');
+}
+
+/**
+ * Pure: why Brain's live roster answer blocks the merge, or null when every counted signer is still
+ * a member. Fails closed on everything else: no answer, an answer not sealed under the paired key,
+ * an answer to another request or another commit, a signer it leaves out, or one it cannot verify.
+ */
+export function liveRosterFailure(
+  signoffs: readonly SignoffRecord[],
+  nonce: string,
+  answer: Result<RosterCheckResponse, CallError>,
+  keys: readonly SigningKey[],
+  live: AnalysisKey,
+): string | null {
+  if (signoffs.length === 0) return null;
+  if (!answer.ok) {
+    return `BLOCKED: LIVE_ROSTER_UNAVAILABLE: Ripple could not confirm that ${listed(signoffs)} still own what they signed for, so the merge stays blocked. ${describeCallError(answer.error)}. Re-run this check once Jira is reachable.`;
+  }
+  const response = answer.value;
+  if (!rosterCheckAttested(response, keys) || response.nonce !== nonce || analysisKeyString(response.key) !== analysisKeyString(live)) {
+    return 'BLOCKED: ATTESTATION_INVALID: the live roster answer is not one the paired Jira app gave for this commit and this check. Re-run this check.';
+  }
+  const status = new Map(response.results.map((result) => [signerId(result.spaceKey, result.accountId), result.status]));
+  const of = (signoff: SignoffRecord) => status.get(signerId(signoff.spaceKey, signoff.signer.accountId));
+  const revoked = signoffs.filter((signoff) => of(signoff) === 'REVOKED');
+  if (revoked.length > 0) {
+    return (
+      `BLOCKED: SIGNER_REVOKED: ${listed(revoked)} signed off on this commit but ${revoked.length === 1 ? 'is' : 'are'} no longer on the owner roster of that space, ` +
+      'so the sign-off no longer counts. Push a new commit so that current owners can sign it.'
+    );
+  }
+  // A signer the answer leaves out is as unknown as one it could not verify.
+  const unverified = signoffs.filter((signoff) => of(signoff) !== 'MEMBER');
+  if (unverified.length > 0) {
+    return `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER: the live owner roster could not be verified for ${listed(unverified)}, so ${unverified.length === 1 ? 'that sign-off' : 'those sign-offs'} cannot count right now. Re-run this check shortly.`;
+  }
+  return null;
+}
+
+/**
+ * `decide`, then, for a record that would pass on sign-offs, Brain's live roster for every counted
+ * signer (RIPPLE-V3 / V8). Never more permissive than `decide`: it can only turn a pass into a block.
+ */
+export async function decideLive(deps: GateDeps, record: GateRecord, live: AnalysisKey): Promise<MergeCheckOutcome> {
+  const outcome = decide(record, deps.verifyKeys, live);
+  if (outcome.status !== 'PASSED') return outcome;
+  const signoffs = signoffsToRecheck(record);
+  if (signoffs.length === 0) return outcome;
+
+  const seen = new Set<string>();
+  const signers: RosterCheckSigner[] = [];
+  for (const { spaceKey, signer } of signoffs) {
+    const id = signerId(spaceKey, signer.accountId);
+    if (!seen.has(id)) signers.push({ spaceKey, accountId: signer.accountId });
+    seen.add(id);
+  }
+  const nonce = randomUUID();
+  let answer: Result<RosterCheckResponse, CallError>;
+  try {
+    answer = await deps.brain.rosterCheck({ v: CONTRACT_VERSION, key: live, nonce, signers });
+  } catch (cause) {
+    answer = err({ kind: 'UNREACHABLE', message: errorMessage(cause) });
+  }
+  const failure = liveRosterFailure(signoffs, nonce, answer, deps.verifyKeys, live);
+  if (failure === null) return outcome;
+  console.warn(`merge check for PR ${live.prId} @ ${live.headSha}: ${failure}`);
+  return { status: 'FAILED', state: record.state, message: failure };
+}
+
 /** Merge check outcome for a repository with no Gate pairing at all. Never passes. */
 export function unpairedOutcome(): MergeCheckOutcome {
   return {
@@ -163,7 +276,7 @@ export async function evaluateMergeCheck(deps: GateDeps, event: MergeCheckEvent)
     case 'NOT_PAIRED':
       return { status: 'FAILED', state: null, message: intake.message };
     case 'EVALUATED': {
-      const outcome = await withCapsules(deps, intake.snapshot, intake.record, decide(intake.record, deps.verifyKeys, { ...intake.snapshot.ref, headSha: intake.snapshot.headSha }));
+      const outcome = await withCapsules(deps, intake.snapshot, intake.record, await decideLive(deps, intake.record, { ...intake.snapshot.ref, headSha: intake.snapshot.headSha }));
       // What lets a commit through is on record by then, even if the call that stored it died first.
       if (outcome.status === 'PASSED') await auditDecisions(deps, intake.record);
       await appendAudit(deps, intake.record.key, {

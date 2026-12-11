@@ -93,6 +93,8 @@ export function memoryLab(): DemoLabStore & { readonly writes: string[] } {
     releaseSeed: async (projectKey) => void map.data.delete(`seed:${projectKey}`),
     getShipped: async () => map.get<ShippedFix[]>('shipped') ?? [],
     putShipped: async (fixes) => map.put('shipped', fixes),
+    getEngineer: async () => map.get<string>('engineer'),
+    putEngineer: async (id) => map.put('engineer', id),
   };
 }
 

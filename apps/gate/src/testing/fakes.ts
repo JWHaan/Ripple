@@ -1,6 +1,7 @@
 /** In-memory implementations of Gate's ports, for unit and cross-app tests. */
 import {
   analysisKeyString,
+  attestRosterCheck,
   err,
   ok,
   parseAccountId,
@@ -10,6 +11,11 @@ import {
   parseWorkspaceUuid,
   prKeyString,
   stableJson,
+  type AccountId,
+  type IsoTimestamp,
+  type LiveRosterStatus,
+  type RosterCheckRequest,
+  type RosterCheckResponse,
   type AcceptRiskRequest,
   type AcceptRiskResponse,
   type SignoffRequest,
@@ -276,6 +282,19 @@ export class FakeCapsules implements CapsulePort {
 
 export class FakeBrain implements BrainClient {
   readonly requests: AnalyzeRequest[] = [];
+  /** Every live roster question Gate asked (RIPPLE-V3 / V8). */
+  readonly rosterChecks: RosterCheckRequest[] = [];
+  /** Live roster status by `SPACE accountId`; anyone not listed is a MEMBER. */
+  readonly liveRoster = new Map<string, LiveRosterStatus>();
+  /** The key the fake Brain seals its roster answers with: the test pairing's, unless a test swaps it. */
+  rosterKey: SigningKey = TEST_KEY;
+  /** Replaces the whole answer, for tests of transport failures and forged answers. */
+  rosterAnswer: ((request: RosterCheckRequest) => Result<RosterCheckResponse, CallError>) | null = null;
+  async rosterCheck(request: RosterCheckRequest): Promise<Result<RosterCheckResponse, CallError>> {
+    this.rosterChecks.push(request);
+    if (this.rosterAnswer !== null) return this.rosterAnswer(request);
+    return ok(sealedRosterAnswer(request, this.rosterKey, (spaceKey, accountId) => this.liveRoster.get(`${spaceKey} ${accountId}`) ?? 'MEMBER'));
+  }
   respond: (request: AnalyzeRequest) => Result<AnalyzeResponse, CallError> = (request) =>
     ok({ v: 'v1', key: request.key, state: 'ACCEPTED' });
   async signoff(_request: SignoffRequest): Promise<Result<SignoffResponse, CallError>> {
@@ -288,6 +307,17 @@ export class FakeBrain implements BrainClient {
     this.requests.push(request);
     return this.respond(request);
   }
+}
+
+/** What Brain's /v1/roster-check would answer, sealed under `key`. */
+export function sealedRosterAnswer(
+  request: RosterCheckRequest,
+  key: SigningKey,
+  statusOf: (spaceKey: SpaceKey, accountId: AccountId) => LiveRosterStatus,
+  checkedAt = '2026-11-26T10:00:00.000Z' as IsoTimestamp,
+): RosterCheckResponse {
+  const facts = { key: request.key, nonce: request.nonce, checkedAt, results: request.signers.map(({ spaceKey, accountId }) => ({ spaceKey, accountId, status: statusOf(spaceKey, accountId) })) };
+  return { v: 'v1', ...facts, attestation: attestRosterCheck(facts, key) };
 }
 
 export interface GateHarness {

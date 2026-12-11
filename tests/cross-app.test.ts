@@ -15,6 +15,7 @@ import {
   factsOf,
   signRequest,
   analyzeResponseSchema,
+  rosterCheckResponseSchema,
   signoffResponseSchema,
   signedCall,
   type HttpPost,
@@ -116,7 +117,8 @@ test('end to end: stakeholders sign off space by space; the author cannot; the g
   const two = await requestSignoff(gateDeps, key, second.spaceKey, second.roster.members[0]);
   assert.deepEqual(two.ok && two.value.outcome === 'RECORDED' && two.value.gateState, 'CLEARED');
   assert.equal((await evaluateMergeCheck(gateDeps, checkEvent)).status, 'PASSED');
-  assert.deepEqual(log.slice(1), ['POST /v1/decision -> 200', 'POST /v1/signoff -> 200', 'POST /v1/decision -> 200', 'POST /v1/signoff -> 200']);
+  // RIPPLE-V3 / V8: the passing check asked Brain, over the signed transport, whether both signers are still owners.
+  assert.deepEqual(log.slice(1), ['POST /v1/decision -> 200', 'POST /v1/signoff -> 200', 'POST /v1/decision -> 200', 'POST /v1/signoff -> 200', 'POST /v1/roster-check -> 200']);
   void MO;
 });
 
@@ -286,6 +288,7 @@ function unpairedWorld() {
       analyze: (request: Parameters<typeof gate.deps.brain.analyze>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.analyze, request, analyzeResponseSchema, record.key, now().getTime()),
       signoff: (request: Parameters<typeof gate.deps.brain.signoff>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.signoff, request, signoffResponseSchema, record.key, now().getTime()),
       acceptRisk: (request: Parameters<typeof gate.deps.brain.acceptRisk>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.acceptRisk, request, acceptRiskResponseSchema, record.key, now().getTime()),
+      rosterCheck: (request: Parameters<typeof gate.deps.brain.rosterCheck>[0]) => signedCall(post, record.brainUrl, BRAIN_ROUTES.rosterCheck, request, rosterCheckResponseSchema, record.key, now().getTime()),
     });
     return depsFor({ store: gate.store, pairings: gate.pairings, bitbucket: gate.bitbucket, capsules: gate.deps.capsules, now, newId: gate.deps.newId, brainFor }, record);
   };
