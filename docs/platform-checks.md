@@ -206,3 +206,17 @@ npm run verify
     "(starter) (store)"; the issue title read "… invoice fails"; the Demo Lab's How to evaluate
     box still said "15 to 30" and that a project is always picked.
   - Not ours to fix (Track A): the Break the store trouble menu does not say "simulated".
+- **Update, 11 Dec evening: Brain 3.11.0 on dev, second run.**
+  - The wording fixes show on the site: SALES-34 is titled `Umber Coffee 9 (starter): "Customer
+    pays their Ledgerly invoice" failed`, and the masked field reads "Billing contact set (differs
+    from a healthy customer; personal data removed)". The panel label reads "· Ledgerly Pay".
+  - PAY-3 (Stuck on Processing: wifi drop + slow card network) escalated as SALES-34. Reproduce took
+    **3.3 s inside Forge** (11:31:20.98 to 11:31:24.33 UTC), 3 conditions in 41 probes. Run on 1.4
+    still fails, Run on 1.5 passes and the capsule turns Fixed.
+  - **Rovo: all three capsule actions pass.** `list-capsules` listed SALES-33 (Fixed, 3
+    conditions). `rerun-capsule` showed Rovo's "Please review" confirmation first, then reran on 1.5
+    and reported passes. The Forge log records "Atlassian Rovo reran … on 1.5: passes".
+  - **Found: the Demo Lab forgot the project after a reload.** It was kept only in page memory, so
+    after a reload a failing order was not filed until someone picked the project again, from a list
+    of every project on the site. Fixed in the commit after this note: on load it picks the project
+    of the newest demo issue, or the only project there is. Not deployed yet.

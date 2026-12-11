@@ -8,6 +8,7 @@ import { invoke, router } from '@forge/bridge';
 import type { BuilderConditionView, BuilderRun, BuilderState, BuilderView, DemoBug, DemoLabResolverApi, DemoLabResult, DemoLabView } from '../../ui-contract.ts';
 import { button, h, type Notice } from '../dom.ts';
 import { createBreakTheStore } from './break.ts';
+import { rememberedProject } from './project.ts';
 
 type Ready = Extract<DemoLabView, { readonly status: 'READY' }>;
 
@@ -328,6 +329,7 @@ async function load(): Promise<void> {
   render();
   try {
     lab = await call('getLab', {});
+    if (lab.status === 'READY' && project === '') project = rememberedProject(lab.projects, lab.issues);
   } catch {
     lab = { status: 'UNAVAILABLE', message: 'Reprobase could not be reached. Try again.' };
   } finally {

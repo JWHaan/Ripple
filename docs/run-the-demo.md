@@ -136,17 +136,15 @@ Never use the production environment for this, and never `forge deploy` without
 
 ## 7. What is not done
 
-- **Deployed to development only.** Brain 3.10.0 (`main` at `a11d566`) is on the development
-  environment of `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store,
-  escalation, Reproduce in 3.4 s inside Forge, Run on 1.5, and Rovo explaining the capsule
-  ([platform-checks.md](platform-checks.md)). The wording fixes from that run are not deployed
-  yet. Gate was last deployed to development on 2026-12-02 and needs a major version upgrade for
-  `read:pipeline:bitbucket`. Production still runs the 2026-12-03 build.
+- **Deployed to development only.** Brain 3.11.0 is on the development environment of
+  `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store, escalation,
+  Reproduce in about 3.4 s inside Forge, Run on 1.4 and 1.5, and all three Rovo capsule actions
+  ([platform-checks.md](platform-checks.md)). The fix that remembers the Demo Lab's project after a
+  reload is not deployed yet. Gate was last deployed to development on 2026-12-02 and needs a major
+  version upgrade for `read:pipeline:bitbucket`. Production still runs the 2026-12-03 build.
 - **Not yet tried on a fresh install.** The dev site had used the app before, so whether a
   first install shows an "Allow access" prompt, and the three clean installs under three minutes,
   are still to do.
-- **Rovo:** only "explain the capsule" (`get-capsule`) was tried on the site; `list-capsules` and
-  `rerun-capsule` were not.
 - **The trouble menu does not say "simulated".** The Break the store items are labelled as plain
   trouble; the issue and the capsule panel do say "simulated".
 - **The engineer picker is a demo stand-in.** It is not tied to Atlassian accounts or Jira
