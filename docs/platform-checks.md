@@ -180,3 +180,43 @@ npm run verify
     does not trigger one.
   - Still VERIFY on the dev deploy: the SVG resource icons, the first `asUser` consent prompt, and
     whether Rovo offers the three capsule actions. Lint does not check those.
+- **Update, 11 Dec: the full Reprobase loop ran on the dev site.** Brain 3.10.0 (`main` at
+  `a11d566`) was deployed to the development environment on `one-atlas-hfre`. Production and Gate
+  were not touched.
+  - **Icons: pass.** Reprobase Demo Lab shows its own icon in Jira's Apps menu, tagged Dev, so
+    Forge accepts the SVG resource icons.
+  - **Consent: no prompt.** Neither the Demo Lab, filing the issue nor the panel asked "Allow
+    access". The site had used the app before, so a first-ever install may still show one.
+  - **Break the store → escalation: pass.** Umber Coffee 9 (starter) with a wifi drop and a double
+    click failed with PAY-1, "Charged twice". After a project was picked, SALES-33 was filed:
+    priority Critical, label `reprobase-demo`, "17 differences from a healthy customer, personal
+    data removed", split into hidden setup (15) and simulated triggers (2).
+  - **Reproduce: pass, 3.4 s inside Forge.** The Forge logs show the request at 11:07:29.4 UTC and
+    `cap_6b66fc99eed8532e`, "3 conditions in 41 probes", at 11:07:32.8. The panel updated about
+    15 s after the click, including the queue. It showed 3 of 17, 14 ruled out, chips tagged
+    Hidden setup and Trigger · simulated, a proof that holds (each removal passes, 3 of 3 failing
+    runs), 18 personal values replaced, and 87 of 199 other customers exposed.
+  - **Rerun: pass.** Run on 1.5 passes and the capsule turns fixed.
+  - **Rovo: pass for get-capsule.** The Ripple consent guide (Jira) agent is offered in Rovo chat.
+    "Explain the Reprobase capsule on this issue" on SALES-33 read the capsule and reported it as
+    fixed, with the right scenario and failure. `list-capsules` and `rerun-capsule` were not tried
+    through Rovo.
+  - Fixed after the run (commit after this note): a masked personal difference read "Billing
+    contact set (healthy: Billing contact set)" in the issue; the panel's customer label read
+    "(starter) (store)"; the issue title read "… invoice fails"; the Demo Lab's How to evaluate
+    box still said "15 to 30" and that a project is always picked.
+  - Not ours to fix (Track A): the Break the store trouble menu does not say "simulated".
+- **Update, 11 Dec evening: Brain 3.11.0 on dev, second run.**
+  - The wording fixes show on the site: SALES-34 is titled `Umber Coffee 9 (starter): "Customer
+    pays their Ledgerly invoice" failed`, and the masked field reads "Billing contact set (differs
+    from a healthy customer; personal data removed)". The panel label reads "· Ledgerly Pay".
+  - PAY-3 (Stuck on Processing: wifi drop + slow card network) escalated as SALES-34. Reproduce took
+    **3.3 s inside Forge** (11:31:20.98 to 11:31:24.33 UTC), 3 conditions in 41 probes. Run on 1.4
+    still fails, Run on 1.5 passes and the capsule turns Fixed.
+  - **Rovo: all three capsule actions pass.** `list-capsules` listed SALES-33 (Fixed, 3
+    conditions). `rerun-capsule` showed Rovo's "Please review" confirmation first, then reran on 1.5
+    and reported passes. The Forge log records "Atlassian Rovo reran … on 1.5: passes".
+  - **Found: the Demo Lab forgot the project after a reload.** It was kept only in page memory, so
+    after a reload a failing order was not filed until someone picked the project again, from a list
+    of every project on the site. Fixed in the commit after this note: on load it picks the project
+    of the newest demo issue, or the only project there is. Deployed as Brain 3.12.0; after a reload the Demo Lab picked "Sales (SALES)" by itself.

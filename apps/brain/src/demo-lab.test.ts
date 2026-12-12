@@ -4,7 +4,7 @@ import { ok, parseAccountId, parseJiraIssueKey, type AccountId, type JiraIssueKe
 import { CATALOG, CATALOG_BY_ID, escalation, escalationProfiles, exportState, generatePopulation, TRIGGERS, type BugId } from '@ripple/demo-saas';
 import { OFFLINE_PAYMENTS, STORE_TRIGGERS, storeCustomer, triggerId } from '@ripple/store';
 import { panelView, runCapsuleJob, startReproduce } from './capsules.ts';
-import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, runScenario, seedDemo, shipFix, signInAs, storeView, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
+import { builderView, demoCheckout, demoStore, DEMO_CASES, DEMO_LABEL, demoLabSource, fileBug, labView, placeOrder, resetDemo, resetStore, runAndEscalate, runScenario, seedDemo, shipFix, signInAs, storeView, strippedDifferences, surprise, type DemoLabDeps, type DemoTenant } from './demo-lab.ts';
 import { fakeJira, memoryLab, memoryStore, type FakeJira } from './testing/capsule-fakes.ts';
 import type { BuilderState, DemoLabView } from './ui-contract.ts';
 
@@ -258,6 +258,23 @@ test('the store view lists customers and the simulated trigger menu', async () =
   assert.deepEqual(view.triggers.map((option) => option.id), STORE_TRIGGERS.map((option) => option.id));
   assert.ok(view.customers.every((customer) => customer.checkout !== undefined), 'each customer carries its checkout');
   assert.deepEqual(view.builds, ['1.4', '1.5']);
+});
+
+test('a difference whose personal value is masked on both sides never reads "X (healthy: X)"', async () => {
+  const h = harness();
+  const same = /^(.+) \(healthy: \1\)$/;
+  let masked = 0;
+  for (const customer of (await h.deps.store.customers()).slice(0, 40)) {
+    const failing = await h.deps.store.snapshot(customer.id, []);
+    const baseline = failing === null ? null : await h.deps.store.baseline(failing.plan);
+    if (failing === null || baseline === null) continue;
+    const { setup, triggers } = await strippedDifferences(h.deps, failing, baseline);
+    for (const line of [...setup, ...triggers]) {
+      assert.doesNotMatch(line, same, `${customer.id}: ${line}`);
+      if (/differs from a healthy customer/.test(line)) masked += 1;
+    }
+  }
+  assert.ok(masked > 0, 'some customer has a masked personal difference, so the check is exercised');
 });
 
 test('a failing store order escalates to an issue linked to that customer, storing ids only', async () => {

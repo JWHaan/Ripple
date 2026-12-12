@@ -8,6 +8,7 @@ import { invoke, router } from '@forge/bridge';
 import type { BuilderConditionView, BuilderRun, BuilderState, BuilderView, DemoBug, DemoLabResolverApi, DemoLabResult, DemoLabView } from '../../ui-contract.ts';
 import { button, h, type Notice } from '../dom.ts';
 import { createBreakTheStore } from './break.ts';
+import { rememberedProject } from './project.ts';
 
 type Ready = Extract<DemoLabView, { readonly status: 'READY' }>;
 
@@ -126,8 +127,8 @@ function liveBanner(): HTMLElement {
 
 function howTo(): HTMLElement {
   const steps = [
-    'Break the store above: pick a customer, add trouble, press Pay. When it breaks, pick a project and the customer’s ticket is filed in Jira.',
-    'Open the ticket and press Reproduce in the Reprobase panel. It shrinks 15 to 30 differences from a healthy customer down to the 3 that cause the bug, proves each one is needed, and counts the other customers exposed.',
+    'Break the store above: pick a customer, add trouble, press Pay. When it breaks, the customer’s ticket is filed in Jira by itself (the first time, pick the project it goes to).',
+    'Open the ticket and press Reproduce in the Reprobase panel. It shrinks 15 to 35 differences from a healthy customer down to the 3 that cause the bug, proves each one is needed, and counts the other customers exposed.',
     'Press Run on 1.5: the capsule turns Fixed. Run on 1.4: Regressed.',
     'Want more? Seed demo opens prepared tickets for Ledgerly’s approval and export bugs, and the Tenant Builder lets you build a customer setting by setting.',
   ];
@@ -328,6 +329,7 @@ async function load(): Promise<void> {
   render();
   try {
     lab = await call('getLab', {});
+    if (lab.status === 'READY' && project === '') project = rememberedProject(lab.projects, lab.issues);
   } catch {
     lab = { status: 'UNAVAILABLE', message: 'Reprobase could not be reached. Try again.' };
   } finally {

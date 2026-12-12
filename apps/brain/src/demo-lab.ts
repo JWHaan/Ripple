@@ -244,7 +244,7 @@ const overridesOf = (record: Readonly<Record<string, number>>): Map<string, numb
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 function builtOption(tenant: DemoTenant, runner: StoreRunner): CapsuleTenantOption {
-  if (isStoreTenant(tenant)) return { id: tenant.id, label: `${tenant.label} (store)`, summary: `${runner.scenario.title} · ${plural(tenant.triggers.length, 'trigger')}` };
+  if (isStoreTenant(tenant)) return { id: tenant.id, label: `${tenant.label} · Ledgerly Pay`, summary: `${runner.scenario.title} · ${plural(tenant.triggers.length, 'trigger')}` };
   return { id: tenant.id, label: `${tenant.customer} (built)`, summary: `${bugTitle(tenant.bug)} · ${plural(Object.keys(tenant.overrides).length, 'setting')} changed` };
 }
 
@@ -323,7 +323,10 @@ export async function strippedDifferences(deps: DemoLabDeps, failing: CustomerSt
   const delta = conditionDelta(redactState(failing, policy).state, redactState(baseline, policy).state);
   const line = (change: ConditionChange): string => {
     if (change.to === null) return `${change.from?.label ?? change.id} (absent)`;
-    return change.from === null ? change.to.label : `${change.to.label} (healthy: ${change.from.label})`;
+    if (change.from === null) return change.to.label;
+    // Personal values are masked on both sides, so their labels can match while the values differ.
+    if (change.to.label === change.from.label) return `${change.to.label} (differs from a healthy customer; personal data removed)`;
+    return `${change.to.label} (healthy: ${change.from.label})`;
   };
   return { setup: delta.filter((change) => !isTrigger(change)).map(line), triggers: delta.filter(isTrigger).map(line) };
 }
@@ -644,7 +647,7 @@ export async function placeOrder(deps: DemoLabDeps, input: { readonly customer: 
   const tenant: StoreTenant = { id: escalationId('store', { customer: input.customer, triggers, build }), kind: 'store', customer: input.customer, triggers, build, label, createdBy: viewer, createdAt: deps.capsules.now().toISOString() };
   const escalated = await escalate(deps, input.projectKey, {
     tenant,
-    summary: `${label}: ${deps.store.scenario.title} fails`,
+    summary: `${label}: "${deps.store.scenario.title}" failed`,
     source: 'store',
     text: { customer: label, report: `"${deps.store.scenario.title}" failed for this customer.`, failure: failureLine(outcome.failure), build },
     failing,
