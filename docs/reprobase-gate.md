@@ -116,12 +116,12 @@ harness block; otherwise a workspace admin merges it with the check temporarily 
    (Done for development on 12 Dec: Gate 3.0.0, install upgraded.)
 2. Break the store with *Wifi drops at payment* + *Double-click Pay* (PAY-1, Charged twice), file it and
    press Reproduce. Note the `cap_…` id.
-3. In Reprobase's Jira settings, create a CLI token with "record reruns" off. Add it and the API URL as
-   secured repository variables `REPROBASE_TOKEN` and `REPROBASE_ENDPOINT`.
-4. With both set in your shell too, `node scripts/gate-sandbox.mjs <empty dir> <cap_id>` builds the demo
+3. In Reprobase's Jira settings, create a CLI token with "record reruns" off. Note it and the API URL.
+4. With them set in your shell as `REPROBASE_TOKEN` and `REPROBASE_ENDPOINT`, `node scripts/gate-sandbox.mjs <empty dir> <cap_id>` builds the demo
    repository: the checkout with the bug in it, the harness, the pinned capsule, and the branches
-   `wrong-fix`, `right-fix` and `tampered-pipeline`. Push every branch to an empty Bitbucket repository
-   and enable Pipelines.
+   `wrong-fix`, `right-fix` and `tampered-pipeline`. Push every branch to an empty Bitbucket repository,
+   add the token and the API URL as secured repository variables `REPROBASE_TOKEN` and
+   `REPROBASE_ENDPOINT`, and enable Pipelines.
 5. Workspace settings → Merge checks: enable "Reprobase merge gate" (Required needs Premium).
 6. For the video, open a pull request from each branch: `wrong-fix` (red, `CAPSULE_FAILING` naming the
    capsule), `tampered-pipeline` (red, `CAPSULE_HARNESS_CHANGED`), and `right-fix` (green).

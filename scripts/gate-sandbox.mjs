@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const [target, capsuleId, ...rest] = process.argv.slice(2);
-if (target === undefined || !/^cap_[0-9a-f]{16}$/.test(capsuleId ?? '') || (rest.length > 0 && (rest[0] !== '--file' || rest[1] === undefined))) {
+if (target === undefined || !/^cap_[0-9a-f]{16}$/.test(capsuleId ?? '') || (rest.length > 0 && (rest.length !== 2 || rest[0] !== '--file'))) {
   console.error('usage: node scripts/gate-sandbox.mjs <empty dir> <cap_id> [--file capsule.json]');
   process.exit(2);
 }
@@ -30,6 +30,9 @@ if (existsSync(dir) && readdirSync(dir).length > 0) {
   console.error(`gate-sandbox: ${dir} is not empty`);
   process.exit(2);
 }
+process.on('exit', (code) => {
+  if (code !== 0) console.error(`gate-sandbox: stopped part way; delete ${dir} before running again`);
+});
 
 /** Replaces text that must occur exactly once, so a change in the store fails here and not in the demo. */
 function swap(text, from, to) {
@@ -88,8 +91,7 @@ commit('Ledgerly Pay 1.4');
 
 // --- the capsule harness ---------------------------------------------------------------------------
 
-execFileSync(process.execPath, [`${root}scripts/build-cli.mjs`], { stdio: 'inherit' });
-cpSync(`${root}packages/reprobase-cli/dist/reprobase.mjs`, join(dir, '.reprobase', 'reprobase.mjs'));
+execFileSync(process.execPath, [`${root}scripts/build-cli.mjs`, join(dir, '.reprobase', 'reprobase.mjs')], { stdio: 'inherit' });
 cpSync(`${root}packages/reprobase-cli/templates/bitbucket-pipelines.yml`, join(dir, 'bitbucket-pipelines.yml'));
 writeFileSync(join(dir, '.reprobase', 'adapter.mjs'), `// Runs a capsule's customer state through the checkout in this repository (docs/state-format.md).
 import { payInvoice } from '../src/runner.ts';

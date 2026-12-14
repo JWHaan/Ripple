@@ -139,9 +139,10 @@ Never use the production environment for this, and never `forge deploy` without
 - **Deployed to development only.** Brain 3.12.0 is on the development environment of
   `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store, escalation,
   Reproduce in about 3.4 s inside Forge, Run on 1.4 and 1.5, and all three Rovo capsule actions
-  ([platform-checks.md](platform-checks.md)). Gate 3.0.0
-  was deployed there on 12 Dec and its install upgraded for `read:pipeline:bitbucket`; on
-  14 Dec the capsule merge check ran on real pull requests there ([reprobase-gate.md](reprobase-gate.md)). Production still runs the 2026-12-03 build.
+  ([platform-checks.md](platform-checks.md)). Gate 3.0.0 was deployed there on 12 Dec and its
+  install upgraded for `read:pipeline:bitbucket`; on 14 Dec the capsule merge check ran on real
+  pull requests there ([reprobase-gate.md](reprobase-gate.md)). Production still runs the
+  2026-12-03 build.
 - **Not yet tried on a fresh install.** The dev site had used the app before, so whether a
   first install shows an "Allow access" prompt, and the three clean installs under three minutes,
   are still to do.
