@@ -56,3 +56,5 @@ was run on the dev site on 11 Dec, and the numbers are the ones it showed. The s
   reruns. Rovo only reads and reruns capsules.
 - Don't say "38". Use the number on screen.
 - Don't show the engineer picker as real access control. It is a Demo Lab stand-in.
+- If the sign-off board is in the cut, don't imply the Demo Lab feeds it. Say: "This is Ripple's sign-off
+  gate, shown separately with sample data: the teams a change affects must approve that exact commit."

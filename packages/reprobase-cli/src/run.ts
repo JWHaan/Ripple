@@ -39,6 +39,11 @@ export interface Pin {
 /** Where a capsule comes from: the API, a file, or (in tests) anything. */
 export type CapsuleSource = (id: string) => Promise<{ readonly ok: true; readonly capsule: unknown } | { readonly ok: false; readonly error: string }>;
 
+/** A capsule's API address. The endpoint Jira's Ripple page shows already ends in `/v1`; a bare one works too. */
+export function capsuleUrl(endpoint: string, id: string): string {
+  return `${endpoint.trim().replace(/\/+$/, '').replace(/\/v1$/, '')}/v1/capsules/${id}`;
+}
+
 export interface RunInput {
   /** What to run: ids, each with the pin it must match when the guard pins it. */
   readonly targets: readonly { readonly id: string; readonly pin: Pin | null }[];
