@@ -19,14 +19,15 @@ Started 2026-12-08 on branch `reprobase-addition`.
     same everywhere" fails, because it looks for the command followed by `\n` in `docs/agents.md`.
 - Fix applied: repository-local `core.autocrlf=input`, then `git rm --cached -r . && git reset --hard`.
   The working tree is now LF (`w/lf` for all 171 files) and both checks pass.
-- Follow-up worth doing: commit a `.gitattributes` with `* text=auto eol=lf`, so a fresh Windows clone
+- Done since: the repository has a `.gitattributes` with `* text=auto eol=lf`, so a fresh Windows clone
   (a teammate's or a judge's) does not hit the same two failures.
 
 ## 2. Branch and environments
 
-- Work happens on `reprobase-addition` (the plan says `reprobase`; the team chose this name). `main`
-  stays as the submitted v2.1.0.
-- Nothing has been deployed. New work goes to the Forge `development` environment only.
+- Work started on `reprobase-addition` and is now merged into `main`. Production still runs the
+  3 Dec build (2.2.0), without Reprobase.
+- Reprobase is deployed to the Forge `development` environment only (Brain 3.12.0 and Gate 3.0.0,
+  see the updates below).
 
 ## 3. Baseline `npm ci && npm run verify`
 
