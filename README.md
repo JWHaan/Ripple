@@ -1,7 +1,7 @@
 # Ripple
 
 ![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
-![Unit tests](https://img.shields.io/badge/unit%20tests-857%2F857%20passing-2EA44F)
+![Unit tests](https://img.shields.io/badge/unit%20tests-866%2F866%20passing-2EA44F)
 ![Verification battery](https://img.shields.io/badge/verification%20battery-184%2F184%20passing-2EA44F)
 ![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-128%2F128%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)

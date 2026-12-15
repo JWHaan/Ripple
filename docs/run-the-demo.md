@@ -19,7 +19,7 @@ Needs Node 24 or newer.
 node -v                      # must print v24.x or newer
 npm ci
 npm run build
-npm test                     # expect: 858 pass, 0 fail
+npm test                     # expect: 866 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -132,15 +132,17 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 858 pass, 0 fail (`npm test`).
+- **Tests:** 866 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 
 - **Deployed to development only.** Brain 3.12.0 is on the development environment of
   `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store, escalation,
   Reproduce in about 3.4 s inside Forge, Run on 1.4 and 1.5, and all three Rovo capsule actions
-  ([platform-checks.md](platform-checks.md)). Gate was last deployed to development on
-  2026-12-02 and needs a major version upgrade for `read:pipeline:bitbucket`. Production still runs the 2026-12-03 build.
+  ([platform-checks.md](platform-checks.md)). Gate 3.0.0 was deployed there on 12 Dec and its
+  install upgraded for `read:pipeline:bitbucket`; on 14 Dec the capsule merge check ran on real
+  pull requests there ([reprobase-gate.md](reprobase-gate.md)). Production still runs the
+  2026-12-03 build.
 - **Not yet tried on a fresh install.** The dev site had used the app before, so whether a
   first install shows an "Allow access" prompt, and the three clean installs under three minutes,
   are still to do.

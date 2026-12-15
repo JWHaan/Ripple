@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { reproduce, type Capsule, type RedactionPolicy, type StateAdapter } from '@ripple/capsule';
 import { RECORD_FIELDS, escalation, exportState, generatePopulation, ledgerlyAdapter } from '@ripple/demo-saas';
 import { parseCapsuleGuard, parseResultLines } from '../apps/gate/src/capsule-gate.ts';
-import { exitCodeOf, humanLine, oneLine, pinsOf, resultLine, runCapsules, withPin, type CapsuleSource, type Pin } from '../packages/reprobase-cli/src/run.ts';
+import { capsuleUrl, exitCodeOf, humanLine, oneLine, pinsOf, resultLine, runCapsules, withPin, type CapsuleSource, type Pin } from '../packages/reprobase-cli/src/run.ts';
 
 const policy: RedactionPolicy = { key: 'cli-test-installation-key-0123456789abcdef', recordFields: RECORD_FIELDS };
 
@@ -29,6 +29,12 @@ async function bug1Capsule(): Promise<Capsule> {
 
 const from = (capsule: unknown): CapsuleSource => async () => ({ ok: true, capsule });
 const pinOf = (capsule: Capsule): Pin => ({ id: capsule.id, hash: capsule.hash, issueKey: capsule.issueKey });
+
+test('endpoint: the address the Ripple page shows, ending in /v1, and a bare one reach the same route', () => {
+  for (const endpoint of ['https://x.example/public/a', 'https://x.example/public/a/', 'https://x.example/public/a/v1', 'https://x.example/public/a/v1/']) {
+    assert.equal(capsuleUrl(endpoint, 'cap_0123456789abcdef'), 'https://x.example/public/a/v1/capsules/cap_0123456789abcdef');
+  }
+});
 
 test('run: the buggy build still fails the same way, the fixed build passes', async () => {
   const capsule = await bug1Capsule();

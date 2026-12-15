@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { StateAdapter } from '@ripple/capsule';
-import { DEFAULT_ADAPTER, DEFAULT_GUARD, exitCodeOf, humanLine, pinsOf, resultLine, runCapsules, withPin, type CapsuleSource, type Pin } from './run.ts';
+import { capsuleUrl, DEFAULT_ADAPTER, DEFAULT_GUARD, exitCodeOf, humanLine, pinsOf, resultLine, runCapsules, withPin, type CapsuleSource, type Pin } from './run.ts';
 
 const CAPSULE_ID = /^cap_[0-9a-f]{16}$/;
 
@@ -80,7 +80,7 @@ function apiSource(endpoint: string | null): CapsuleSource {
     if (token === undefined || token === '') return { ok: false, error: 'no token: set REPROBASE_TOKEN to a Reprobase CLI token' };
     let response: Response;
     try {
-      response = await fetch(`${endpoint.replace(/\/+$/, '')}/v1/capsules/${id}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+      response = await fetch(capsuleUrl(endpoint, id), { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
     } catch (cause) {
       return { ok: false, error: `capsule API unreachable: ${cause instanceof Error ? cause.message : String(cause)}` };
     }

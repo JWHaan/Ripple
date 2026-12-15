@@ -113,25 +113,38 @@ harness block; otherwise a workspace admin merges it with the check temporarily 
 
 1. Install Gate (development environment) on the sandbox workspace and pair it with the sandbox Jira
    site. Accept the upgrade that adds `read:pipeline:bitbucket`.
-2. In the demo repository: copy `packages/reprobase-cli/templates/bitbucket-pipelines.yml` to the root
-   and `templates/.reprobase/adapter.mjs` to `.reprobase/`, wired to the store's code. Build the CLI
-   with `npm run bundle` and copy `packages/reprobase-cli/dist/reprobase.mjs` to
-   `.reprobase/reprobase.mjs`. Enable Pipelines.
-3. In Reprobase's Jira settings, create a CLI token with "record reruns" off. Add it and the API URL as
-   secured repository variables `REPROBASE_TOKEN` and `REPROBASE_ENDPOINT`.
-4. Reproduce a store bug in the Demo Lab, then `reprobase pin <cap_id>` and merge the guard file on its
-   own.
+   (Done for development on 12 Dec: Gate 3.0.0, install upgraded.)
+2. Break the store with *Wifi drops at payment* + *Double-click Pay* (PAY-1, Charged twice), file it and
+   press Reproduce. Note the `cap_…` id.
+3. In Reprobase's Jira settings, create a CLI token with "record reruns" off. Note it and the API URL.
+4. With them set in your shell as `REPROBASE_TOKEN` and `REPROBASE_ENDPOINT`, `node scripts/gate-sandbox.mjs <empty dir> <cap_id>` builds the demo
+   repository: the checkout with the bug in it, the harness, the pinned capsule, and the branches
+   `wrong-fix`, `right-fix` and `tampered-pipeline`. Push every branch to an empty Bitbucket repository,
+   add the token and the API URL as secured repository variables `REPROBASE_TOKEN` and
+   `REPROBASE_ENDPOINT`, and enable Pipelines.
 5. Workspace settings → Merge checks: enable "Reprobase merge gate" (Required needs Premium).
-6. For the video: a pull request with a wrong fix (red, `CAPSULE_FAILING` naming the capsule), one
-   that edits the pipeline (red, `CAPSULE_HARNESS_CHANGED`), and the right fix (green).
+6. For the video, open a pull request from each branch: `wrong-fix` (red, `CAPSULE_FAILING` naming the
+   capsule), `tampered-pipeline` (red, `CAPSULE_HARNESS_CHANGED`), and `right-fix` (green).
 
-## Still to verify on the sandbox (VERIFY)
+`tests/gate-sandbox.test.ts` runs the same three branches through the real CLI and Gate's merge check,
+with only Bitbucket faked.
 
-- That Forge accepts `read:pipeline:bitbucket` in a workspace app and that `asApp()` can read
-  `/pipelines/`, `/pipelines/{uuid}/steps/` and `/steps/{uuid}/log` with it. A community report says
-  some pipeline-adjacent endpoints (deployments, environments) refuse app tokens; if these do too,
-  fall back to option 2 (the pipeline posts a result signed with a per-repository key) behind the same
-  `CapsulePort`.
-- That the log endpoint answers a suffix `Range` request with 206 (the adapter retries without a range
-  on 416) and does not redirect somewhere `requestBitbucket` will not follow.
-- That pull request pipelines report the source head as `target.commit.hash`.
+## Verified on the sandbox, 14 Dec
+
+Gate 3.0.0 (development) on `one-atlas-hfre/ledgerly-pay`, with the capsule from SALES-33
+(`cap_6b66fc99eed8532e`) pinned on `main`:
+
+| Pull request | Pipeline | Gate |
+|---|---|---|
+| #1 `wrong-fix` | failed | Blocked: `CAPSULE_FAILING`, "cap_6b66fc99eed8532e (SALES-33) still fails the same way: DoubleChargeError: Invoice charged 2 times for one payment" |
+| #2 `right-fix` | passed | Allowed: `CAPSULES_PASSING` |
+| #3 `tampered-pipeline` | passed (it prints its own PASS) | Blocked: `CAPSULE_HARNESS_CHANGED` |
+
+- `asApp()` can read the Pipelines runs, steps and step log with `read:pipeline:bitbucket`, so the
+  signed-result fallback is not needed.
+- Pull request pipelines report the source head as the run's commit, so Gate matches it.
+- Bitbucket's own check runs when code is pushed, before the pipeline has finished, so it first says the
+  capsules are still running. Press **Rerun** next to it once the build is done (the panel is live, and
+  the check runs again on merge). Do this before recording.
+- Enabling Pipelines needs Bitbucket's own two-step verification, which is separate from the Atlassian
+  account's. The workspace has an IP allowlist: use an allowed network when recording.
