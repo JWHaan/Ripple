@@ -800,3 +800,17 @@ button.who.on {
 .who-can.no {
   color: var(--bad-ink);
 }
+
+/* Every trouble is simulated, and says so (the capsule panel tags triggers the same way). */
+.fault-text .sim {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--go);
+}
+
+.sim-note {
+  margin: -4px 0 4px;
+  font-size: 13px;
+}
