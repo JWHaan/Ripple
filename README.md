@@ -1,6 +1,6 @@
-# Ripple
+# Reprobase, on Ripple
 
-![Forge production](https://img.shields.io/badge/Forge%20production-v2.1.0-0052CC)
+![Forge production](https://img.shields.io/badge/Forge%20production-v2.2.0-0052CC)
 ![Unit tests](https://img.shields.io/badge/unit%20tests-866%2F866%20passing-2EA44F)
 ![Verification battery](https://img.shields.io/badge/verification%20battery-184%2F184%20passing-2EA44F)
 ![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-128%2F128%20passing-2EA44F)
@@ -8,16 +8,24 @@
 
 > **Agents decide what; deterministic code decides whether.**
 
-Ripple is a commit-bound downstream consent protocol for Atlassian Cloud. When a pull request
-changes a cross-boundary contract (auth, schemas, API specs, shared libraries), a required
+**Reprobase** turns a bug that only one customer hits into a **capsule**: the few conditions in their
+setup that cause it, proven and hashed on the Jira issue. Pin the capsule in a Bitbucket repository
+and no pull request can merge until it passes, so a fix that doesn't really fix the bug stays
+blocked. On 14 Dec this ran on real Bitbucket pull requests: the wrong fix was blocked and named
+the customer's issue, the right fix could merge, and a pull request that faked its own pipeline
+result was blocked ([docs/reprobase-gate.md](docs/reprobase-gate.md)).
+
+Reprobase is built on Ripple's two Forge apps: **Ripple Brain** (Jira) and **Ripple Gate**
+(Bitbucket). Ripple is a commit-bound downstream consent protocol for Atlassian Cloud. When a pull
+request changes a cross-boundary contract (auth, schemas, API specs, shared libraries), a required
 Bitbucket merge check fails until the owners of every affected downstream Jira space have signed
 **that exact commit**. Coding agents can query and petition through MCP, but they cannot consent.
 No LLM output is read on the merge path.
 
 | | |
 |---|---|
-| **Judge quickstart** | [INSTALL.md](INSTALL.md): two installs, one pairing paste, one test pull request |
 | **Judging Reprobase** | [Jira only, about 3 minutes](INSTALL.md#reprobase-jira-only-about-3-minutes): install Ripple Brain, open **Apps → Reprobase Demo Lab**, break the store |
+| **Judge quickstart** | [INSTALL.md](INSTALL.md): two installs, one pairing paste, one test pull request |
 | **Run the whole demo locally** | [docs/run-the-demo.md](docs/run-the-demo.md): Demo Lab, engineer roles, the sign-off board, dev tunnels, what is done and what is not |
 | **Install Ripple Brain (Jira)** | [Production install link](https://developer.atlassian.com/console/install/439e8084-83f3-4a9c-ac2f-fd37ade55231?signature=AYABeFhS2%2Fy24SMLkwPoaIUpb0oAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBa93wtjQe6H6uiOjcm3e1GwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDFEiwjqnVtsWc15pNgIBEIA7Pii3gqtsikamIQvcjdyXZ74rMUEZjPG1ZD6TcV0Qo5MGEMq8bXmoT5bkl%2Fd0n61n6QfVySDMvlcZq%2FcAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGo7XOXSGS2eiEzlZM88nH0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMTJOi29D0nrFUQOOHAgEQgDvfbZLiULzDG1qVvb4Ef5PRQxRatv8VP8cegh0UAHlopLZk2Ah34zNTT5GJ4ms48tR8y6QoHvBYrIiYdAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARYwfjfl4LxcXljzr5ABGJMAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwwQ5aph5deU7akEgECARCAO1Th9wJPmL7k1VCJxXkUm56iGo%2Fx1NZTIYoT%2BU%2FJ8RWqZU1offIaFSw6VVQYncLlyfRWpIh5MNrNbb3oAgAAAAAMAAAQAAAAAAAAAAAAAAAAAD2uoCBzjWW04brlQ%2BMYXwT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKjZufjgaqJVb3Embvh%2FpNxT7zqtScQz9gQOyPLt6dJ6QALxO86Ucy9gJp3YIhp5q7d573OJBlJQFUJhJ7DUd5%2FJ60%3D&product=jira) |
 | **Install Ripple Gate (Bitbucket)** | [Production install link](https://developer.atlassian.com/console/install/0714660c-88e4-4b45-970c-3d0e586e0e16?signature=AYABeH%2B4zdN3x5NrUOZLPSt%2BJuMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBmaMTupMMXtMzCWS6kw730wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDEF9vKfcU8YZauVMMAIBEIA7EaJ7W%2B%2FF6EH0HjWc5i2HaNoC9XKrGkiZzWwHykWOxc7adKReaMf8LqZr3aWJmAXLMcgecs86rsjtH98AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH3YyiRNYRujcEt26C%2FGxC0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMr72fyjPO1oCRfhcrAgEQgDt4KeiaBBNX9cRUpGzU%2BKejI6Wjhom3fAkmVJw1ryaj3zin7YwSSxWgla%2BO62oMM%2BZ13N2jwHCiRK9F7gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQn0AHBdmnxVOPR0UrSZqncAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6qx7JagK75uOuVk4CARCAOz8q2qTMhx8MUcxAQUXzs7uyWhThXMZgiz%2BewYU72teZladAbd%2FgGjQ5n4AmnZo7c7Jswrny0yha%2B36VAgAAAAAMAAAQAAAAAAAAAAAAAAAAALye88aITVHww53MwnpKyKf%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJjn1HJdkA8U1NHivbK8WoaJ3IWbacd629TN2OIxXb7cnZRJTyr57yYiFxXHeDGO%2BUsAWL%2F38qAxCKj7s9lA4cOZts%3D&product=bitbucket) |
@@ -67,9 +75,10 @@ What it promises:
 - **Agents can read and rerun, never decide.** `reprobase_get_capsule`, `reprobase_list_capsules`
   and `reprobase_rerun_capsule` (MCP and Rovo) take no condition, proof or outcome as input.
 
-Status: Reprobase is tested end to end against Ledgerly and Ledgerly Pay, but hasn't yet run on a
-deployed Forge site. Open items are in [docs/platform-checks.md](docs/platform-checks.md). The
-format a real product would export is in [docs/state-format.md](docs/state-format.md).
+Status: Reprobase runs on the Forge development environment of the team's sandbox. The full Jira
+loop passed there on 11 Dec, and the merge gate on real Bitbucket pull requests on 14 Dec.
+Production still runs the 3 Dec build (2.2.0), which does not have Reprobase yet. Open items are
+in [docs/platform-checks.md](docs/platform-checks.md). The format a real product would export is in [docs/state-format.md](docs/state-format.md).
 
 ## Sandbox access
 
