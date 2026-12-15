@@ -146,8 +146,6 @@ Never use the production environment for this, and never `forge deploy` without
 - **Not yet tried on a fresh install.** The dev site had used the app before, so whether a
   first install shows an "Allow access" prompt, and the three clean installs under three minutes,
   are still to do.
-- **The trouble menu does not say "simulated".** The Break the store items are labelled as plain
-  trouble; the issue and the capsule panel do say "simulated".
 - **The engineer picker is a demo stand-in.** It is not tied to Atlassian accounts or Jira
   permissions: anyone on the page can switch to Alex. It only exists in Demo Lab mode.
 - **The two halves are not joined.** Shipping in the Demo Lab does not require the sign-offs on
