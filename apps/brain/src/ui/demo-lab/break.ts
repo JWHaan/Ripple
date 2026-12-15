@@ -280,7 +280,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     for (const line of t.invoice.lines) lines.push(h('span', { text: line.label }), h('span', { className: 'num', text: fmt(fromUsdCents(line.usdCents, t.currency)) }));
     lines.push(h('span', { className: 'faint', text: `Coupon ${expired ? 'FALL24' : 'WINTER25'}` }), h('span', { className: 'num faint', text: expired ? 'expired' : `−${fmt(full - due)}` }));
     lines.push(h('span', { className: 'total', text: 'Total' }), h('span', { className: 'num total', text: fmt(due) }));
-    const chips = hidden() ? [] : FAULTS.filter((f) => state.faults.includes(f.id)).map((f) => h('span', { className: 'chip', text: f.short }));
+    const chips = hidden() ? [] : FAULTS.filter((f) => state.faults.includes(f.id)).map((f) => h('span', { className: 'chip', text: `${f.short} (simulated)` }));
     const payLabel = state.phase === 'running' ? 'Paying…' : state.phase === 'done' ? 'Pay again' : `Pay ${fmt(due)}`;
     const children: Child[] = [
       h('h2', { className: 'quiet', text: `2. Ledgerly Pay, as ${t.name} sees it`, attrs: { id: 'h-store' } }),
@@ -304,7 +304,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const fix = caught === undefined ? undefined : fixedBy(caught);
     if (caught !== undefined && fix !== undefined) parts.push(h('p', { className: 'fixed-note', text: `On 1.4 this mix would have been “${bugInfo(caught).title}”. The fix from ${fix.issueKey} is live, so it went through. Reset the store to bring the bug back.` }));
     else if (bug === undefined) parts.push(h('p', { text: sparedBecause(t, rec.faults) ?? (names.length === 0 ? 'Add some trouble and try again.' : 'This mix does not hit a planted bug. Try another.') }));
-    if (names.length > 0 && (state.mystery || bug !== undefined)) parts.push(h('p', { className: 'cause', text: `Trouble in this mix: ${names.join(' + ')}` }));
+    if (names.length > 0 && (state.mystery || bug !== undefined)) parts.push(h('p', { className: 'cause', text: `Simulated trouble in this mix: ${names.join(' + ')}` }));
     return h('div', { className: `result ${bug === undefined ? 'good' : 'bad'}`, attrs: { role: 'status' } }, parts);
   };
 
@@ -332,7 +332,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const items = FAULTS.map((f) => {
       const on = !hide && state.faults.includes(f.id);
       return btn(
-        [h('span', { className: 'box', text: on ? '✓' : '', attrs: { 'aria-hidden': 'true' } }), h('span', { className: 'fault-text' }, [h('span', { className: 'fault-label', text: f.label }), h('span', { className: 'faint', text: f.hint })])],
+        [h('span', { className: 'box', text: on ? '✓' : '', attrs: { 'aria-hidden': 'true' } }), h('span', { className: 'fault-text' }, [h('span', { className: 'sim', text: 'Simulated' }), h('span', { className: 'fault-label', text: f.label }), h('span', { className: 'faint', text: f.hint })])],
         () => toggleFault(f.id),
         `choice fault${on ? ' on' : ''}`,
         { 'aria-pressed': String(on), 'data-key': `fault-${f.id}` },
@@ -352,7 +352,10 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
         : spared !== undefined
           ? { kicker: 'Not for this customer', text: spared, loud: false }
           : { kicker: 'No known bug yet', text: 'Add more trouble, or press Pay anyway.', loud: false };
-    const children: Child[] = [h('h2', { text: '3. Add trouble', attrs: { id: 'h-faults' } })];
+    const children: Child[] = [
+      h('h2', { text: '3. Add trouble (simulated)', attrs: { id: 'h-faults' } }),
+      h('p', { className: 'faint sim-note', text: 'Each trouble is injected into a simulated checkout run. No real network, card or customer is touched.' }),
+    ];
     if (hide) children.push(h('p', { className: 'mystery', text: 'A mystery mix is loaded. Press Pay to find out what breaks. Tap any trouble to go back to picking your own.' }));
     children.push(...items, h('div', { className: `predict${hint.loud ? ' loud' : ''}` }, [h('span', { className: 'kicker', text: hint.kicker }), h('span', { className: 'predict-text', text: hint.text })]), btn('Surprise me', surprise, 'dashed', { 'data-key': 'surprise' }, busy()));
     return h('section', { className: 'panel', attrs: { 'aria-labelledby': 'h-faults' } }, children);
