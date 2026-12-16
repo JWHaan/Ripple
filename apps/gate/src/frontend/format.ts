@@ -23,6 +23,24 @@ export const CAPSULE_STATE_LABEL: Record<CapsuleCheckState, { readonly label: st
   CAPSULES_PASSING: { label: 'Capsules pass', tone: 'ok' },
 };
 
+/**
+ * The panel's status pill. The stored record can say CLEARED or RISK_ACCEPTED while the live merge
+ * check blocks (a signer left the roster, or a pinned capsule fails), so the pill follows the live
+ * check whenever that check blocks a record that looks settled.
+ */
+export function statusBadge(
+  state: GateState,
+  check: 'PASSED' | 'FAILED' | 'INELIGIBLE',
+  capsules: CapsuleCheckState | null,
+): { readonly label: string; readonly tone: Tone } {
+  const capsuleGated = capsules !== null && capsules !== 'NO_CAPSULES';
+  if (capsuleGated && state === 'NO_SENSITIVE_SURFACE') return CAPSULE_STATE_LABEL[capsules];
+  if ((state === 'CLEARED' || state === 'RISK_ACCEPTED') && check === 'FAILED') {
+    return capsuleGated && capsules !== 'CAPSULES_PASSING' ? CAPSULE_STATE_LABEL[capsules] : { label: 'Blocked', tone: 'danger' };
+  }
+  return STATE_LABEL[state];
+}
+
 export const SEVERITY_TONE: Record<Severity, Tone> = {
   LOW: 'neutral',
   MEDIUM: 'info',

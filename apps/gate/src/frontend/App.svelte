@@ -7,7 +7,7 @@
   import Capsules from './components/Capsules.svelte';
   import Findings from './components/Findings.svelte';
   import Signoffs from './components/Signoffs.svelte';
-  import { CAPSULE_STATE_LABEL, STATE_LABEL, formatDate, isComplete, shortSha } from './format.ts';
+  import { formatDate, isComplete, shortSha, statusBadge } from './format.ts';
 
   const PENDING_POLL_MS = 3000;
   const UNAVAILABLE_POLL_MS = 15000;
@@ -106,8 +106,7 @@
       <span class="tagline">merge gate</span>
     </div>
     {#if view?.status === 'READY'}
-      {@const capsuleGated = view.capsules !== null && view.capsules.state !== 'NO_CAPSULES'}
-      {@const badge = capsuleGated && view.capsules !== null && view.record.state === 'NO_SENSITIVE_SURFACE' ? CAPSULE_STATE_LABEL[view.capsules.state] : STATE_LABEL[view.record.state]}
+      {@const badge = statusBadge(view.record.state, view.check.status, view.capsules?.state ?? null)}
       <Badge tone={badge.tone} label={badge.label} pulse={view.record.state === 'ANALYSIS_PENDING'} />
     {/if}
   </header>

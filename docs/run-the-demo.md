@@ -19,7 +19,7 @@ Needs Node 24 or newer.
 node -v                      # must print v24.x or newer
 npm ci
 npm run build
-npm test                     # expect: 866 pass, 0 fail
+npm test                     # expect: 869 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -132,7 +132,7 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 866 pass, 0 fail (`npm test`).
+- **Tests:** 869 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 
@@ -151,9 +151,9 @@ Never use the production environment for this, and never `forge deploy` without
 - **The two halves are not joined.** Shipping in the Demo Lab does not require the sign-offs on
   the board, and the board's PR #7 is a fixed in-memory scenario, not created from SUP-1. The
   board is not connected to the real Bitbucket workspace.
-- **The panel can lag after a signer is removed.** The merge check blocks correctly, but the
-  Ripple panel still lists the removed person under "may sign" (it reads the analysis snapshot),
-  and its status pill can still say "Cleared" while the merge is blocked.
+- **The panel can lag after a signer is removed.** The merge check, the panel headline and the
+  status pill all say blocked, but the sign-off card still shows the removed signer's approval as
+  complete (it reads the stored record; the live result only names them in the message).
 - **The agent `inspect` route does not use the live roster check yet.** It still reads the
   snapshot decision (noted in PR 10).
 - **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.2.0 is out). npm 11 skips
