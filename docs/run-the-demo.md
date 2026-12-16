@@ -136,7 +136,7 @@ Never use the production environment for this, and never `forge deploy` without
 
 ## 7. What is not done
 
-- **Deployed to development only.** Brain 3.12.0 is on the development environment of
+- **Deployed to development only.** Brain 3.13.0 is on the development environment of
   `one-atlas-hfre`, and the full loop passed there on 11 Dec: break the store, escalation,
   Reproduce in about 3.4 s inside Forge, Run on 1.4 and 1.5, and all three Rovo capsule actions
   ([platform-checks.md](platform-checks.md)). Gate 3.0.0 was deployed there on 12 Dec and its
@@ -156,7 +156,5 @@ Never use the production environment for this, and never `forge deploy` without
   and its status pill can still say "Cleared" while the merge is blocked.
 - **The agent `inspect` route does not use the live roster check yet.** It still reads the
   snapshot decision (noted in PR 10).
-- **A leftover remote branch.** `claude/project-thread-z5o60p` is still on the remote and can be
-  deleted once the team agrees.
-- **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.1.0 is out). npm 11 skips
+- **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.2.0 is out). npm 11 skips
   install scripts for `keytar` and `cloudflared`; the tunnels worked without them.

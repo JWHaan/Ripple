@@ -26,7 +26,7 @@ Started 2026-12-08 on branch `reprobase-addition`.
 
 - Work started on `reprobase-addition` and is now merged into `main`. Production still runs the
   3 Dec build (2.2.0), without Reprobase.
-- Reprobase is deployed to the Forge `development` environment only (Brain 3.12.0 and Gate 3.0.0,
+- Reprobase is deployed to the Forge `development` environment only (Brain 3.13.0 and Gate 3.0.0,
   see the updates below).
 
 ## 3. Baseline `npm ci && npm run verify`
@@ -64,6 +64,17 @@ npm run verify
 ```
 
 ## 4. Day-one checks
+
+**Where the VERIFY items stand on 17 Dec.** The notes below keep the history; this is the summary.
+
+- Settled on the dev site: the shrink runs inside Forge in about 3.4 s (4.1); `read:pipeline:bitbucket`
+  is the right scope name and `asApp()` can read Pipelines runs, steps and logs (4.2, verified on
+  real pull requests on 14 Dec); `forge lint` gives 0 errors (4.4); Forge accepts the SVG resource
+  icons; escalation creates issues through `createmeta`; Rovo offers and runs all three capsule
+  actions; the capsule API answers on `/v1/capsules/{id}` (the sandbox CLI pinned through it).
+- Still open: whether a first-ever install shows an "Allow access" prompt (needs a fresh install);
+  Forge secret storage for Live mode, which no deployed app uses yet; and `app.rovo`, which the
+  manifest needs before 5 Jan 2027.
 
 ### 4.1 Shrink run inside a Brain queue consumer (target: whole capsule under 10 s)
 
@@ -221,3 +232,8 @@ npm run verify
     after a reload a failing order was not filed until someone picked the project again, from a list
     of every project on the site. Fixed in the commit after this note: on load it picks the project
     of the newest demo issue, or the only project there is. Deployed as Brain 3.12.0; after a reload the Demo Lab picked "Sales (SALES)" by itself.
+- **Update, 17 Dec: Brain 3.13.0 on dev, from `main` at `121f0cb`.** The 11 Dec build predated the
+  "simulated" labels (`b9dd5d2`, 15 Dec), so dev was redeployed. Checked on the site after the deploy:
+  the Demo Lab shows "3. Add trouble (simulated)", the invoice chips read "Wifi drop (simulated)" and
+  "Double-click (simulated)", and each trouble carries a SIMULATED tag. Production and Gate were not
+  touched.

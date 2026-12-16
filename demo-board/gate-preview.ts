@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseCommitSha, type CommitSha, type RosterMember } from '@ripple/contracts';
 import { person, space, team } from '../apps/brain/src/testing/fakes.ts';
 import { runAnalysisJob } from '../apps/brain/src/worker.ts';
@@ -26,6 +27,8 @@ const BILLING_TEAM = team('billing', 'Billing');
 
 const w = wire();
 const { gate, brain, gateDeps, brainDeps } = w;
+// The shared test clock starts on 26 Nov; the board is shown in the 20 Dec video, so start it on 18 Dec.
+gate.clock.now = new Date('2026-12-18T10:00:00.000Z');
 gate.bitbucket.files.set('ripple.yml', YML);
 gate.bitbucket.diff = diff(['  return `${invoice.id}:${invoice.attempt}`;']);
 gate.bitbucket.authorAccountId = UMA.accountId;
@@ -52,7 +55,7 @@ await push(sha('a'));
 const json = (res: ServerResponse, body: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 const read = (req: IncomingMessage) => new Promise<Record<string, unknown>>((ok) => { let s = ''; req.on('data', (c) => (s += c)); req.on('end', () => ok(s ? JSON.parse(s) : {})); });
 const ctx = (as: string) => ({ pr: TEST_PR, viewer: as as RosterMember['accountId'] });
-const PANEL = new URL('./panel', import.meta.url).pathname;
+const PANEL = fileURLToPath(new URL('./panel', import.meta.url));
 
 createServer(async (req, res) => {
   try {
