@@ -26,7 +26,7 @@ Started 2026-12-08 on branch `reprobase-addition`.
 
 - Work started on `reprobase-addition` and is now merged into `main`. Production still runs the
   3 Dec build (2.2.0), without Reprobase.
-- Reprobase is deployed to the Forge `development` environment only (Brain 3.12.0 and Gate 3.0.0,
+- Reprobase is deployed to the Forge `development` environment only (Brain 3.13.0 and Gate 3.0.0,
   see the updates below).
 
 ## 3. Baseline `npm ci && npm run verify`
@@ -221,3 +221,8 @@ npm run verify
     after a reload a failing order was not filed until someone picked the project again, from a list
     of every project on the site. Fixed in the commit after this note: on load it picks the project
     of the newest demo issue, or the only project there is. Deployed as Brain 3.12.0; after a reload the Demo Lab picked "Sales (SALES)" by itself.
+- **Update, 17 Dec: Brain 3.13.0 on dev, from `main` at `121f0cb`.** The 11 Dec build predated the
+  "simulated" labels (`b9dd5d2`, 15 Dec), so dev was redeployed. Checked on the site after the deploy:
+  the Demo Lab shows "3. Add trouble (simulated)", the invoice chips read "Wifi drop (simulated)" and
+  "Double-click (simulated)", and each trouble carries a SIMULATED tag. Production and Gate were not
+  touched.
