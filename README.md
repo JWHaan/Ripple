@@ -83,10 +83,28 @@ in [docs/platform-checks.md](docs/platform-checks.md). The format a real product
 
 ## Sandbox access
 
-Evaluate Ripple in the pre-configured sandbox at **one-atlas-hfre** (Jira + Bitbucket), where
-downstream rosters and permissions are live. Both apps are installed, the demo repository
-`ripple-demo-service` has a `ripple.yml`, the downstream Jira spaces have linked teams, and
-"Ripple blast-radius gate" is configured as a required merge check.
+Nothing to install: evaluate everything in the pre-configured sandbox at **one-atlas-hfre** (Jira +
+Bitbucket), where both apps run the Reprobase builds (Forge development environment). The judge
+login is in the Devpost testing instructions; it is never published here.
+
+### Reprobase in the sandbox (about 3 minutes)
+
+1. In Jira, open **Apps → Reprobase Demo Lab**. The project for new tickets is already picked.
+2. **Break the store:** pick a customer, tick some trouble (or **Surprise me**) and press **Pay**.
+   When the payment breaks, the ticket is filed in Jira by itself.
+3. Open the ticket and press **Reproduce** in the Reprobase panel. The result appears after about
+   15 seconds: the differences from a healthy customer shrink to the 3 that cause the bug, with the
+   proof and the number of other customers exposed.
+4. Press **Run on 1.4** (still fails) and **Run on 1.5** (passes, and the capsule turns Fixed).
+5. In Bitbucket, open the repository `ledgerly-pay`. Its three open pull requests show the capsule
+   merge gate on real pipelines: the wrong fix is blocked and names the capsule, the right fix can
+   merge, and a pipeline edited to print its own pass is blocked
+   ([docs/reprobase-gate.md](docs/reprobase-gate.md)).
+
+### The Ripple sign-off gate in the sandbox
+
+The demo repository `ripple-demo-service` has a `ripple.yml`, the downstream Jira spaces have
+linked teams, and "Ripple blast-radius gate" is configured as a required merge check.
 
 1. In Bitbucket workspace `one-atlas-hfre`, open a PR on `ripple-demo-service` that changes token
    handling (for example under `auth/`). The PR panel **Ripple — blast radius** shows the analysis

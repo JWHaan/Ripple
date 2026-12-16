@@ -119,15 +119,25 @@ More detail: [README](README.md) · [Agent interface](docs/agents.md)
 Reprobase runs entirely inside Ripple Brain. No Bitbucket workspace, no pairing, nothing to
 download or run locally.
 
-1. Install Ripple Brain on your Jira site (Step 1 above). You need permission to create issues in
-   at least one Jira project.
+Before you start:
+
+- **A Jira project.** The Demo Lab files its tickets in a project where you can create issues. A
+  brand-new Jira site has none: create one first (any template, about 30 seconds). With a single
+  project, the Demo Lab picks it by itself.
+- **"Allow access", once.** The Demo Lab lists your projects and creates the ticket as you, so Jira
+  may ask you to allow Ripple Brain access the first time. Click **Allow**; it does not ask again.
+- **No Reprobase Demo Lab under Apps?** Then the installed build is older than Reprobase. Use the
+  [sandbox](README.md#sandbox-access) instead, where everything is already set up.
+
+1. Install Ripple Brain on your Jira site (Step 1 above).
 2. In Jira, open **Apps → Reprobase Demo Lab**.
 3. **Break the store.** Pick a Ledgerly customer, tick some trouble (or press **Surprise me**, which
    keeps the bug hidden until it happens) and press **Pay**. When the payment breaks, Reprobase
    escalates it: the customer's ticket is created in Jira, linked to the customer, with the
    differences listed and personal data removed. If no project is picked yet, pick one and press
    **File in Jira**. Triggers are simulated, and labelled that way.
-4. Press **Open … and press Reproduce**. In the Reprobase panel on the issue, press **Reproduce**.
+4. Press **Open … and press Reproduce**. In the Reprobase panel on the issue, press **Reproduce**
+   once; the result appears after about 15 seconds, so there is no need to press it again.
    Reprobase replays the customer and shrinks 15 to 35 differences from a healthy customer down to
    the 3 that cause the bug, live. Each condition is tagged as hidden setup or a simulated trigger.
    The proof matrix shows that removing any one of them makes the bug go away, and the exposure count
