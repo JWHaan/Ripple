@@ -89,6 +89,9 @@ login is in the Devpost testing instructions; it is never published here.
 
 ### Reprobase in the sandbox (about 3 minutes)
 
+Short on time? Open **SALES-34**: a finished capsule, already reproduced (3 of 17 differences) and
+Fixed on build 1.5. To run it yourself:
+
 1. In Jira, open **Apps → Reprobase Demo Lab**. The project for new tickets is already picked.
 2. **Break the store:** pick a customer, tick some trouble (or **Surprise me**) and press **Pay**.
    When the payment breaks, the ticket is filed in Jira by itself.

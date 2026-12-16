@@ -153,6 +153,19 @@ Before you start:
 Ledgerly is a simulated invoicing SaaS with 200 customers; every result comes from really running
 it, and no AI model decides any result.
 
+### If something looks wrong
+
+| What you see | Cause | Fix |
+|---|---|---|
+| No **Reprobase Demo Lab** under **Apps** | The installed build is older than Reprobase | Use the [sandbox](README.md#sandbox-access), where everything is set up |
+| The Project list is empty, or says Jira did not list your projects | No project where you can create issues, or Jira's "Allow access" was not accepted | Create a project (or ask for **Create issues**), click **Allow** if Jira asks, then reload |
+| The panel asks **Which customer reported this?** | The issue was not filed by the Demo Lab, so no customer is linked | Pick a customer and press **Link customer**, or break the store in the Demo Lab and open that ticket |
+| The panel says **Still running** | The run is still in the queue | Wait a few seconds and reload the page; there is no need to press Reproduce again |
+| **Reprobase could not be reached** | A request to the app failed | Press **Retry** |
+| No Rovo on your site | Rovo is optional | Everything above works without it; only the Rovo actions need it |
+
+Anything else: open an issue at <https://github.com/JWHaan/Ripple/issues>.
+
 ### Without a Jira site
 
 Developers can run the same Demo Lab against an in-memory Jira on their own machine (Node 24):
