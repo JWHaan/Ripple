@@ -65,6 +65,17 @@ npm run verify
 
 ## 4. Day-one checks
 
+**Where the VERIFY items stand on 17 Dec.** The notes below keep the history; this is the summary.
+
+- Settled on the dev site: the shrink runs inside Forge in about 3.4 s (4.1); `read:pipeline:bitbucket`
+  is the right scope name and `asApp()` can read Pipelines runs, steps and logs (4.2, verified on
+  real pull requests on 14 Dec); `forge lint` gives 0 errors (4.4); Forge accepts the SVG resource
+  icons; escalation creates issues through `createmeta`; Rovo offers and runs all three capsule
+  actions; the capsule API answers on `/v1/capsules/{id}` (the sandbox CLI pinned through it).
+- Still open: whether a first-ever install shows an "Allow access" prompt (needs a fresh install);
+  Forge secret storage for Live mode, which no deployed app uses yet; and `app.rovo`, which the
+  manifest needs before 5 Jan 2027.
+
 ### 4.1 Shrink run inside a Brain queue consumer (target: whole capsule under 10 s)
 
 - **Partial: fast in-process; not yet timed inside Forge.** In Node on a laptop (2026-12-08), bug 1

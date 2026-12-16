@@ -156,7 +156,5 @@ Never use the production environment for this, and never `forge deploy` without
   and its status pill can still say "Cleared" while the merge is blocked.
 - **The agent `inspect` route does not use the live roster check yet.** It still reads the
   snapshot decision (noted in PR 10).
-- **A leftover remote branch.** `claude/project-thread-z5o60p` is still on the remote and can be
-  deleted once the team agrees.
-- **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.1.0 is out). npm 11 skips
+- **Tooling warnings.** The Forge CLI in the repo is 15.1.0 (16.2.0 is out). npm 11 skips
   install scripts for `keytar` and `cloudflared`; the tunnels worked without them.
