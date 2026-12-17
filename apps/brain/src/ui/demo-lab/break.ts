@@ -20,6 +20,8 @@ const SURPRISES: readonly (readonly FaultId[])[] = [
   ['wifi_drop_at_payment', 'slow_card_network', 'currency_switch'],
   ['expired_coupon', 'slow_card_network'],
   ['double_click_pay', 'currency_switch'],
+  ['vpn_ip_switch'],
+  ['vpn_ip_switch', 'expired_coupon'],
 ];
 
 export interface BreakHost {

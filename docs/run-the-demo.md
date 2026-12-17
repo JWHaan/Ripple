@@ -55,6 +55,8 @@ If 5173 is taken (an older preview still running), pick another port:
    break every customer: one with offline payments turned off "holds up". The box at the bottom
    of the trouble list says, before you pay, whether the mix will trigger a bug for this customer.
    **Shuffle customers** always lands on one that breaks.
+   *VPN switches IP mid-payment* on its own also charges twice for a customer with offline
+   payments: the app loses the answer and re-sends with a fresh key. The same fix stops both.
 3. **File it.** Under *Escalate to Jira*, choose **Support (SUP)** and press **File in Jira**.
    This creates SUP-1.
 4. **Reproduce it.** Press **Open SUP-1 and press Reproduce**, then **Reproduce**. The capsule

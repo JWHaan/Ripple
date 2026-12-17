@@ -58,13 +58,24 @@ test('patched builds are named and read back', () => {
   assert.equal(parseBuild('2.0'), null);
 });
 
-test('no single fault breaks anything on its own, for any customer', () => {
+test('no single fault breaks anything on its own, except a VPN switch for offline-queue customers', () => {
   for (const tenant of TENANTS) {
     for (const fault of FAULT_IDS) {
       const rec = runSession({ tenant, faults: [fault], seed: 77, build: 'buggy' });
-      assert.deepEqual(rec.outcome.bugs, [], `${tenant.id} ${fault}`);
+      const expected = fault === 'vpn_ip_switch' && tenant.flags.offline_queue ? ['PAY-1'] : [];
+      assert.deepEqual(rec.outcome.bugs, expected, `${tenant.id} ${fault}`);
     }
   }
+});
+
+test('a VPN switch mid-payment charges twice on 1.4, and the Charged twice fix stops it', () => {
+  const tenant = tenantWith(true, false);
+  const run = (build: 'buggy' | 'fixed', patched: BugId[] = []) => runSession({ tenant, faults: ['vpn_ip_switch'], seed: 9, build, patched }).outcome;
+  assert.equal(run('buggy').observed.charges.length, 2);
+  assert.deepEqual(run('fixed').bugs, []);
+  assert.deepEqual(run('buggy', ['PAY-1']).bugs, []);
+  assert.equal(run('buggy', ['PAY-1']).observed.screen, 'paid');
+  assert.deepEqual(runSession({ tenant: tenantWith(false, false), faults: ['vpn_ip_switch'], seed: 9, build: 'buggy' }).outcome.observed.screen, 'paid');
 });
 
 test('each planted bug fires for its documented mix on an exposed customer', () => {

@@ -33,6 +33,7 @@ const NOT_HAPPENED: Readonly<Record<FaultId, string>> = {
   expired_coupon: 'Valid coupon used',
   double_click_pay: 'Pay clicked once',
   slow_card_network: 'Card network answered quickly',
+  vpn_ip_switch: 'IP address stayed the same',
 };
 
 export const STORE_TRIGGERS: readonly TriggerOption[] = FAULTS.map((f) => ({ id: triggerId(f.id), label: f.label }));
