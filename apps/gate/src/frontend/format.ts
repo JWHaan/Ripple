@@ -34,7 +34,8 @@ export function statusBadge(
   capsules: CapsuleCheckState | null,
 ): { readonly label: string; readonly tone: Tone } {
   const capsuleGated = capsules !== null && capsules !== 'NO_CAPSULES';
-  if (capsuleGated && state === 'NO_SENSITIVE_SURFACE') return CAPSULE_STATE_LABEL[capsules];
+  // Where Ripple does not apply (nothing sensitive, or no ripple.yml), the capsules alone decide.
+  if (capsuleGated && (state === 'NO_SENSITIVE_SURFACE' || state === 'NOT_IN_CATALOG')) return CAPSULE_STATE_LABEL[capsules];
   if ((state === 'CLEARED' || state === 'RISK_ACCEPTED') && check === 'FAILED') {
     return capsuleGated && capsules !== 'CAPSULES_PASSING' ? CAPSULE_STATE_LABEL[capsules] : { label: 'Blocked', tone: 'danger' };
   }

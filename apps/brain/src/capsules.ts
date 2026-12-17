@@ -167,7 +167,7 @@ export function fixPrompt(capsule: Capsule): string {
     `Fails on build ${capsule.build} with ${capsule.signature.errorClass}: ${capsule.signature.message}`,
     `First in-app frame: ${capsule.signature.frame}`,
     '',
-    `It fails only when all ${capsule.conditions.length} of these hold (each was proven necessary):`,
+    `It fails this way only when all ${capsule.conditions.length} of these hold. Without any one of them this failure does not happen, though the build may fail another way:`,
     ...capsule.conditions.map((condition) => `  - ${condition.label}${condition.baseline === null ? '' : ` (healthy customers: ${condition.baseline.label})`}`),
     '',
     `${capsule.stats.ruledOut} other differences from a healthy customer were ruled out.`,
