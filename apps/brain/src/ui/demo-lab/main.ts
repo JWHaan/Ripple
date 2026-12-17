@@ -174,6 +174,7 @@ function seedCard(current: Ready): HTMLElement {
       button('Reset demo', () => void act('Resetting…', () => call('reset', {})).then(() => store.load()), 'secondary', busy || current.issues.length === 0),
     ]),
     h('p', { className: 'hint', text: 'Reset clears every demo issue’s capsule so you can press Reproduce again. It deletes no Jira issue.' }),
+    h('p', { className: 'hint', text: 'Tip for fresh installs: open the issue, click the Apps icon next to the issue title, and open the Reprobase capsule panel.' }),
     issues,
   ]);
 }
