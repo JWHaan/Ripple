@@ -40,7 +40,7 @@ gate.bitbucket.authorAccountId = JAMIE.accountId;
 // (npm run demo:preview). Until one is filed there, the board waits for it.
 
 const DEMO_LAB = `http://localhost:${Number(process.env['DEMO_LAB_PORT'] ?? process.env['PORT'] ?? 5173)}`;
-interface LabTicket { readonly issueKey: string; readonly bug: string | null; readonly title: string; readonly shipped: boolean }
+interface LabTicket { readonly issueKey: string; readonly bug: string | null; readonly title: string; readonly shipped: boolean; readonly reproduced: boolean }
 interface BoardTicket { readonly issueKey: string; readonly title: string; readonly branch: string; readonly shipped: boolean }
 type LabState = { readonly reachable: boolean; readonly ticket: BoardTicket | null; readonly others: number };
 
@@ -49,10 +49,12 @@ async function labState(): Promise<LabState> {
     const r = await fetch(`${DEMO_LAB}/v1/demo/board`, { headers: { Authorization: 'Bearer rpb_preview' } });
     if (!r.ok) return { reachable: false, ticket: null, others: 0 };
     const { tickets } = (await r.json()) as { tickets: LabTicket[] };
-    // Newest first. The diff on this board is the Charged twice fix (PAY-1), so it follows that ticket.
-    const t = tickets.find((x) => x.bug === 'PAY-1');
+    // Newest first. The diff on this board is the Charged twice fix (PAY-1), so it follows that
+    // ticket: the newest one that was reproduced (the one Jamie is fixing), else the newest filed.
+    const charged = tickets.filter((x) => x.bug === 'PAY-1');
+    const t = charged.find((x) => x.reproduced) ?? charged[0];
     const ticket = t === undefined ? null : { issueKey: t.issueKey, title: `${t.issueKey}: one idempotency key per payment (fixes ${t.title})`, branch: `fix/${t.issueKey}-charged-twice`, shipped: t.shipped };
-    return { reachable: true, ticket, others: tickets.length - (t === undefined ? 0 : 1) };
+    return { reachable: true, ticket, others: tickets.length - charged.length };
   } catch {
     return { reachable: false, ticket: null, others: 0 };
   }

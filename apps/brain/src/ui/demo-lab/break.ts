@@ -93,6 +93,11 @@ function sample<T>(items: readonly T[], seed: number, count: number): T[] {
 const DEFAULT_FAULTS: readonly FaultId[] = BUGS[0]?.faults ?? [];
 const breaksByDefault = (t: Tenant): boolean => predict(t, DEFAULT_FAULTS).length > 0;
 
+/** The result card's heading: "Charged twice" names the bug, but say 3 times when it was 3. */
+function resultTitle(bug: BugId, charges: number): string {
+  return bug === 'PAY-1' && charges > 2 ? `Charged ${charges} times` : bugInfo(bug).title;
+}
+
 /** The customer list, the picked customer and the trouble survive a trip to the ticket and back. */
 const SAVED = 'reprobase.break-the-store';
 
@@ -317,7 +322,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
   const result = (rec: SessionRecording, t: Tenant): HTMLElement => {
     const bug = rec.outcome.bugs[0];
     const names = FAULTS.filter((f) => rec.faults.includes(f.id)).map((f) => f.short);
-    const parts: Child[] = [h('strong', { text: bug === undefined ? 'It held up' : bugInfo(bug).title }), h('p', { text: rec.outcome.symptom })];
+    const parts: Child[] = [h('strong', { text: bug === undefined ? 'It held up' : resultTitle(bug, rec.outcome.observed.charges.length) }), h('p', { text: rec.outcome.symptom })];
     const caught = bug === undefined ? predict(t, rec.faults)[0] : undefined;
     const fix = caught === undefined ? undefined : fixedBy(caught);
     if (caught !== undefined && fix !== undefined) parts.push(h('p', { className: 'fixed-note', text: `On 1.4 this mix would have been “${bugInfo(caught).title}”. The fix from ${fix.issueKey} is live, so it went through. Reset the store to bring the bug back.` }));
@@ -364,7 +369,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const hint = hide
       ? { kicker: 'Mystery mix', text: 'Two or three hidden troubles. It might break, it might not.', loud: true }
       : first !== undefined
-        ? { kicker: 'This mix will trigger', text: bugInfo(first).title, loud: true }
+        ? { kicker: 'This mix will trigger', text: resultTitle(first, first === 'PAY-1' ? runSession({ tenant: t, faults: state.faults, seed: state.seed, build: 'buggy', patched: patched() }).outcome.observed.charges.length : 0), loud: true }
         : unfixed !== undefined && fix !== undefined
           ? { kicker: `Fixed by ${fix.issueKey}`, text: `${bugInfo(unfixed).title} no longer happens on ${state.view?.live.build ?? ''}`, loud: false }
         : spared !== undefined

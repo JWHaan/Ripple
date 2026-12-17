@@ -57,6 +57,7 @@ If 5173 is taken (an older preview still running), pick another port:
    **Shuffle customers** always lands on one that breaks.
    *VPN switches IP mid-payment* on its own also charges twice for a customer with offline
    payments: the app loses the answer and re-sends with a fresh key. The same fix stops both.
+   With *Double-click Pay* as well, it charges 3 times, and the result says so.
 3. **File it.** Under *Escalate to Jira*, choose **Support (SUP)** and press **File in Jira**.
    This creates SUP-1.
 4. **Reproduce it.** Press **Open SUP-1 and press Reproduce**, then **Reproduce**. The capsule
@@ -71,7 +72,9 @@ If 5173 is taken (an older preview still running), pick another port:
 
 6. **Sign off.** The board waits until a *Charged twice* ticket is filed in the Demo Lab (it
    checks every 3 seconds; start `npm run demo:preview` first). Then pull request #7, Jamie's fix
-   for that ticket (for example `fix/SUP-1-charged-twice`), appears. It touches code that the
+   for that ticket (for example `fix/SUP-1-charged-twice`), appears. If several are filed, it
+   follows the newest one you pressed Reproduce on. Press **Refresh** after signing: the merge
+   bar at the top only updates then. It touches code that the
    Billing and Customer Portal teams depend on, so the merge is blocked: red
    "Sign-off required from BILLING, PORTAL". Columns: Jamie (author, cannot sign), Bea (Billing
    team), Bo (Billing lead), Pia (Portal lead).

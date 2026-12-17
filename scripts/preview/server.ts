@@ -170,7 +170,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (path === '/v1/demo/board' && req.method === 'GET') {
     // What the sign-off board (npm run demo:board) follows: who is signed in and the tickets filed here.
     const view = await storeView(deps);
-    return json(res, 200, { signedInAs: view.signedInAs, tickets: view.tickets.map(({ issueKey, bug, title, shipped }) => ({ issueKey, bug, title, shipped })) });
+    return json(res, 200, { signedInAs: view.signedInAs, tickets: view.tickets.map(({ issueKey, bug, title, shipped, capsuleId }) => ({ issueKey, bug, title, shipped, reproduced: capsuleId !== null })) });
   }
   if (path === '/v1/demo/ship' && req.method === 'POST') {
     const body = await readJson(req);
