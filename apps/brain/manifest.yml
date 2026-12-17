@@ -214,8 +214,9 @@ modules:
         Reprobase capsules
         A capsule is the replayable record of a bug that one customer hits, kept on its Jira issue.
         Reprobase compared that customer with a healthy one, removed differences until only the
-        conditions that cause the bug were left, and proved each is needed: remove it and the bug
-        goes away. It also counts how many other customers share those conditions.
+        conditions that cause the bug were left, and proved each is needed: remove it and this
+        failure no longer happens, though the build may still fail another way. It also counts how
+        many other customers share those conditions.
         - Get capsule reads one; List capsules lists the newest ones the user may see. Explain the
           conditions in plain words, the proof, the exposure count and the reruns. Offer the fix
           prompt to whoever will write the fix.
