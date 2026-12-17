@@ -24,10 +24,10 @@ Started 2026-12-08 on branch `reprobase-addition`.
 
 ## 2. Branch and environments
 
-- Work started on `reprobase-addition` and is now merged into `main`. Production still runs the
-  3 Dec build (2.2.0), without Reprobase.
-- Reprobase is deployed to the Forge `development` environment only (Brain 3.13.0 and Gate 3.0.0,
-  see the updates below).
+- Work started on `reprobase-addition` and is now merged into `main`.
+- Production carries Reprobase since 17 Dec: Brain 2.3.0 and Gate 3.0.0 (a major upgrade for
+  Gate: it now reads Pipelines). The team sandbox runs the development environment (Brain 3.14.0,
+  Gate 3.2.0).
 
 ## 3. Baseline `npm ci && npm run verify`
 

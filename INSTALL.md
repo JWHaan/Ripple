@@ -126,7 +126,8 @@ Before you start:
   project, the Demo Lab picks it by itself.
 - **"Allow access", once.** The Demo Lab lists your projects and creates the ticket as you, so Jira
   may ask you to allow Ripple Brain access the first time. Click **Allow**; it does not ask again.
-- **No Reprobase Demo Lab under Apps?** Then the installed build is older than Reprobase. Use the
+- **No Reprobase Demo Lab under Apps?** Then the installed build is older than Reprobase (before 17 Dec). Update Ripple Brain under
+  **Settings → Apps → Manage apps**, or use the
   [sandbox](README.md#sandbox-access) instead, where everything is already set up.
 
 1. Install Ripple Brain on your Jira site (Step 1 above).
