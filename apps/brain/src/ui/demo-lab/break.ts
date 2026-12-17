@@ -87,6 +87,10 @@ function sample<T>(items: readonly T[], seed: number, count: number): T[] {
   return picked;
 }
 
+/** The mix the page opens with (Wifi drop + Double-click): the customers it breaks are preselected. */
+const DEFAULT_FAULTS: readonly FaultId[] = BUGS[0]?.faults ?? [];
+const breaksByDefault = (t: Tenant): boolean => predict(t, DEFAULT_FAULTS).length > 0;
+
 /** The customer list, the picked customer and the trouble survive a trip to the ticket and back. */
 const SAVED = 'reprobase.break-the-store';
 
@@ -118,7 +122,7 @@ function writeSaved(saved: Saved): void {
 
 export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; load(): Promise<void>; steps(): HTMLElement } {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const state: State = { view: null, notice: null, shipping: false, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: ['wifi_drop_at_payment', 'double_click_pay'], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
+  const state: State = { view: null, notice: null, shipping: false, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: [...DEFAULT_FAULTS], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
   let timer: ReturnType<typeof setInterval> | undefined;
 
   const saved = readSaved();
@@ -143,11 +147,23 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const view = state.view;
     if (view === null) return [];
     const all = view.customers.flatMap((c): Tenant[] => (c.checkout === undefined ? [] : [{ id: c.id, name: c.label, plan: c.plan, ...c.checkout }]));
-    return sample(all, state.seed, SHOWN);
+    const shown = sample(all, state.seed, SHOWN);
+    // Most customers are not exposed to a given bug, so a random five can hold none that break.
+    // Swap one in, so a judge who presses Pay with the default mix always has something to see.
+    if (!shown.some(breaksByDefault)) {
+      const exposed = all.filter(breaksByDefault);
+      const swap = exposed[state.seed % Math.max(exposed.length, 1)];
+      if (swap !== undefined) shown[shown.length - 1] = swap;
+    }
+    return shown;
   };
   const tenant = (): Tenant | undefined => {
     const shown = customers();
-    return shown.find((c) => c.id === state.tenantId) ?? shown[0];
+    // Until the judge picks one, select a customer the current mix breaks (or the default mix does).
+    return shown.find((c) => c.id === state.tenantId)
+      ?? shown.find((c) => predict(c, state.faults).length > 0)
+      ?? shown.find(breaksByDefault)
+      ?? shown[0];
   };
 
   // ---- actions ---------------------------------------------------------------------------------
@@ -159,7 +175,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     if (busy()) return;
     const seed = 1 + Math.floor(random() * 999_999);
     Object.assign(state, { ...resetRun(), seed, tenantId: '' });
-    set({ tenantId: customers()[0]?.id ?? '' });
+    set({ tenantId: tenant()?.id ?? '' });
   };
   const toggleFault = (id: FaultId): void => {
     if (busy()) return;
@@ -466,7 +482,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
         if (view === null && !first) return;
         state.view = view;
         state.failed = view === null;
-        if (first && !customers().some((c) => c.id === state.tenantId)) state.tenantId = customers()[0]?.id ?? '';
+        if (first && !customers().some((c) => c.id === state.tenantId)) state.tenantId = tenant()?.id ?? '';
       } catch {
         state.failed = true;
       }

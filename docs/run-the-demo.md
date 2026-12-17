@@ -49,9 +49,12 @@ If 5173 is taken (an older preview still running), pick another port:
 ### Demo Lab (http://localhost:5173/demo-lab/)
 
 1. **Sign in as Jamie (junior engineer)** in the "Signed in as" strip at the top.
-2. **Break it.** Pick a customer, tick some trouble and press **Pay**. The box at the bottom of
-   the trouble list says what the mix will trigger. *Wifi drops at payment* + *Double-click Pay*
-   always fails: a red **✕ Failed: Charged twice**.
+2. **Break it.** The page opens with *Wifi drops at payment* + *Double-click Pay* ticked and a
+   customer selected that this mix breaks, so pressing **Pay** gives a red
+   **✕ Failed: Charged twice**. Each customer has its own hidden setup, so the same mix does not
+   break every customer: one with offline payments turned off "holds up". The box at the bottom
+   of the trouble list says, before you pay, whether the mix will trigger a bug for this customer.
+   **Shuffle customers** always lands on one that breaks.
 3. **File it.** Under *Escalate to Jira*, choose **Support (SUP)** and press **File in Jira**.
    This creates SUP-1.
 4. **Reproduce it.** Press **Open SUP-1 and press Reproduce**, then **Reproduce**. The capsule
@@ -64,16 +67,18 @@ If 5173 is taken (an older preview still running), pick another port:
 
 ### Sign-off board (http://localhost:5180/board)
 
-6. **Sign off.** Pull request #7 (Uma's fix for *Charged twice*) touches code that the Billing
-   and Customer Portal teams depend on, so the merge is blocked: red
-   "Sign-off required from BILLING, PORTAL". Columns: Uma (author, cannot sign), Bea (Billing
+6. **Sign off.** The board waits until a *Charged twice* ticket is filed in the Demo Lab (it
+   checks every 3 seconds; start `npm run demo:preview` first). Then pull request #7, Jamie's fix
+   for that ticket (for example `fix/SUP-1-charged-twice`), appears. It touches code that the
+   Billing and Customer Portal teams depend on, so the merge is blocked: red
+   "Sign-off required from BILLING, PORTAL". Columns: Jamie (author, cannot sign), Bea (Billing
    team), Bo (Billing lead), Pia (Portal lead).
    - Bea or Bo signs for **BILLING**, Pia signs for **PORTAL**. The bar turns green
      **✓ Merge allowed**.
    - **Remove Bea from Billing team**, then **Refresh**: if Bea had signed, her signature no
      longer counts because signers are re-checked against the live team at merge time. Bo must
      sign.
-   - **Uma pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
+   - **Jamie pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
      merge is blocked until both teams sign again.
 
 ### Back to the Demo Lab

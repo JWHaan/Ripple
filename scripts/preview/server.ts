@@ -4,7 +4,8 @@
  *   /demo-lab/          the Demo Lab page (Break the store, seeded issues, Tenant Builder)
  *   /issue/<KEY>        a stand-in for the Jira issue: its description and the Reprobase panel
  *   /v1/capsules/<id>   the capsule API `reprobase run` reads (token: rpb_preview)
- *   /v1/demo/...        what `npm run demo:fix` uses to find a ticket's capsule and ship its fix
+ *   /v1/demo/...        what `npm run demo:fix` uses to find a ticket's capsule and ship its fix,
+ *                       and what `npm run demo:board` reads to show the ticket filed here
  *
  * The pages are the real ones. Their resolver calls run the real Demo Lab and capsule logic,
  * with in-memory storage and a fake Jira with one project (SUP). Reproduce jobs run in this
@@ -165,6 +166,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const key = parseJiraIssueKey(ticket);
     const capsule = key === null ? null : await capsules.store.getCapsule(key);
     return json(res, 200, { issueKey: ticket, capsuleId: capsule?.id ?? null });
+  }
+  if (path === '/v1/demo/board' && req.method === 'GET') {
+    // What the sign-off board (npm run demo:board) follows: who is signed in and the tickets filed here.
+    const view = await storeView(deps);
+    return json(res, 200, { signedInAs: view.signedInAs, tickets: view.tickets.map(({ issueKey, bug, title, shipped }) => ({ issueKey, bug, title, shipped })) });
   }
   if (path === '/v1/demo/ship' && req.method === 'POST') {
     const body = await readJson(req);

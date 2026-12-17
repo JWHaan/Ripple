@@ -19,7 +19,9 @@ downstream:
 `;
 const diff = (added: string[]) => [`diff --git a/${FILE} b/${FILE}`, `--- a/${FILE}`, `+++ b/${FILE}`, '@@ -12,3 +12,4 @@', ' export function paymentKey(invoice: Invoice): string {', '-  return `${invoice.id}:${Date.now()}`;', ...added.map((l) => `+${l}`), ' }', ''].join('\n');
 
-export const UMA = person('712020:uma', 'Uma (Pay dev)');
+/** Jamie and Alex are the two engineers of the Demo Lab: Jamie writes the fix, Alex leads Pay. */
+export const JAMIE = person('712020:jamie', 'Jamie (Pay dev)');
+export const ALEX = person('712020:alex', 'Alex (Pay lead)');
 export const BEA = person('712020:bea', 'Bea (Billing)');
 export const BO = person('712020:bo', 'Bo (Billing lead)');
 export const PIA = person('712020:pia', 'Pia (Portal lead)');
@@ -31,13 +33,39 @@ const { gate, brain, gateDeps, brainDeps } = w;
 gate.clock.now = new Date('2026-12-18T10:00:00.000Z');
 gate.bitbucket.files.set('ripple.yml', YML);
 gate.bitbucket.diff = diff(['  return `${invoice.id}:${invoice.attempt}`;']);
-gate.bitbucket.authorAccountId = UMA.accountId;
+gate.bitbucket.authorAccountId = JAMIE.accountId;
+
+// --- the ticket from the Demo Lab --------------------------------------------------------------
+// The board shows Jamie's fix for the "Charged twice" ticket filed in the Demo Lab
+// (npm run demo:preview). Until one is filed there, the board waits for it.
+
+const DEMO_LAB = `http://localhost:${Number(process.env['DEMO_LAB_PORT'] ?? process.env['PORT'] ?? 5173)}`;
+interface LabTicket { readonly issueKey: string; readonly bug: string | null; readonly title: string; readonly shipped: boolean }
+interface BoardTicket { readonly issueKey: string; readonly title: string; readonly branch: string; readonly shipped: boolean }
+type LabState = { readonly reachable: boolean; readonly ticket: BoardTicket | null; readonly others: number };
+
+async function labState(): Promise<LabState> {
+  try {
+    const r = await fetch(`${DEMO_LAB}/v1/demo/board`, { headers: { Authorization: 'Bearer rpb_preview' } });
+    if (!r.ok) return { reachable: false, ticket: null, others: 0 };
+    const { tickets } = (await r.json()) as { tickets: LabTicket[] };
+    // Newest first. The diff on this board is the Charged twice fix (PAY-1), so it follows that ticket.
+    const t = tickets.find((x) => x.bug === 'PAY-1');
+    const ticket = t === undefined ? null : { issueKey: t.issueKey, title: `${t.issueKey}: one idempotency key per payment (fixes ${t.title})`, branch: `fix/${t.issueKey}-charged-twice`, shipped: t.shipped };
+    return { reachable: true, ticket, others: tickets.length - (t === undefined ? 0 : 1) };
+  } catch {
+    return { reachable: false, ticket: null, others: 0 };
+  }
+}
+let current: LabState = { reachable: false, ticket: null, others: 0 };
+
 const base = gate.bitbucket.getPullRequest.bind(gate.bitbucket);
 gate.bitbucket.getPullRequest = async (pr) => {
   const r = await base(pr);
-  return r.ok ? { ...r, value: { ...r.value, authorDisplayName: UMA.displayName, descriptor: { ...r.value.descriptor, title: 'SUP-1: one idempotency key per payment (fixes Charged twice)', sourceBranch: 'fix/SUP-1-charged-twice', destinationBranch: 'main' } } } : r;
+  const t = current.ticket;
+  return r.ok ? { ...r, value: { ...r.value, authorDisplayName: JAMIE.displayName, descriptor: { ...r.value.descriptor, title: t?.title ?? 'Fix for Charged twice', sourceBranch: t?.branch ?? 'fix/charged-twice', destinationBranch: 'main' } } } : r;
 };
-brain.spaces.add('PAY', 'Ledgerly Pay', UMA).add('BILLING', 'Billing', BO).add('PORTAL', 'Customer Portal', PIA);
+brain.spaces.add('PAY', 'Ledgerly Pay', ALEX).add('BILLING', 'Billing', BO).add('PORTAL', 'Customer Portal', PIA);
 brain.graph.spaceTeams.set(space('BILLING'), [BILLING_TEAM]);
 brain.graph.members.set(BILLING_TEAM.teamAri, [BO, BEA]);
 brain.graph.spaceTeams.set(space('PORTAL'), [team('portal', 'Portal')]);
@@ -66,6 +94,11 @@ createServer(async (req, res) => {
       const m = String(b['method']);
       const out = m === 'getPanelView' ? await getPanelView(gateDeps, ctx(as)) : m === 'submitSignoff' ? await submitSignoff(gateDeps, ctx(as), b['payload']) : await acceptRisk(gateDeps, ctx(as), b['payload']);
       return json(res, out);
+    }
+    if (url.pathname === '/ctl/lab') {
+      const before = current.ticket?.issueKey ?? null;
+      current = await labState();
+      return json(res, { ...current, changed: (current.ticket?.issueKey ?? null) !== before, demoLab: `${DEMO_LAB}/demo-lab/` });
     }
     if (url.pathname === '/ctl/merge') {
       const o = await evaluateMergeCheck(gateDeps, checkEvent);
