@@ -143,6 +143,10 @@ Before you start:
    the 3 that cause the bug, live. Each condition is tagged as hidden setup or a simulated trigger.
    The proof matrix shows that removing any one of them makes the bug go away, and the exposure count
    shows how many other customers share the same hidden setup.
+
+   > **To open the Reprobase panel on an issue:** on a fresh install Jira does not show it yet.
+   > Click the **Apps** button (the grid icon) next to the issue title, then select
+   > **Reprobase capsule**.
 5. Press **Run on 1.5**: the same capsule passes on the fixed build. **Run on 1.4** fails again.
 6. Back in the Demo Lab, press **Ship the fix** next to the ticket. It ships only because the
    capsule passes on 1.5. The store now runs `1.4+PAY-1`: pay again with the same customer and the
