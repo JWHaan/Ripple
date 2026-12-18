@@ -19,7 +19,7 @@ Needs Node 24 or newer.
 node -v                      # must print v24.x or newer
 npm ci
 npm run build
-npm test                     # expect: 869 pass, 0 fail
+npm test                     # expect: 871 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -142,7 +142,7 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 869 pass, 0 fail (`npm test`).
+- **Tests:** 871 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 

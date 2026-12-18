@@ -1,7 +1,7 @@
 # Reprobase, on Ripple
 
 ![Forge production](https://img.shields.io/badge/Forge%20production-Brain%202.3.0%20%C2%B7%20Gate%203.0.0-0052CC)
-![Unit tests](https://img.shields.io/badge/unit%20tests-869%2F869%20passing-2EA44F)
+![Unit tests](https://img.shields.io/badge/unit%20tests-871%2F871%20passing-2EA44F)
 ![Verification battery](https://img.shields.io/badge/verification%20battery-184%2F184%20passing-2EA44F)
 ![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-128%2F128%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
