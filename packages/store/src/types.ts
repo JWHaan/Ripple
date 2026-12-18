@@ -8,7 +8,7 @@
  */
 export const SESSION_SCHEMA = 'reprobase.session/1';
 
-export const FAULT_IDS = ['wifi_drop_at_payment', 'currency_switch', 'expired_coupon', 'double_click_pay', 'slow_card_network'] as const;
+export const FAULT_IDS = ['wifi_drop_at_payment', 'currency_switch', 'expired_coupon', 'double_click_pay', 'slow_card_network', 'vpn_ip_switch'] as const;
 export type FaultId = (typeof FAULT_IDS)[number];
 
 export const BUG_IDS = ['PAY-1', 'PAY-2', 'PAY-3'] as const;

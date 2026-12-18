@@ -19,7 +19,7 @@ Needs Node 24 or newer.
 node -v                      # must print v24.x or newer
 npm ci
 npm run build
-npm test                     # expect: 869 pass, 0 fail
+npm test                     # expect: 871 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -49,9 +49,15 @@ If 5173 is taken (an older preview still running), pick another port:
 ### Demo Lab (http://localhost:5173/demo-lab/)
 
 1. **Sign in as Jamie (junior engineer)** in the "Signed in as" strip at the top.
-2. **Break it.** Pick a customer, tick some trouble and press **Pay**. The box at the bottom of
-   the trouble list says what the mix will trigger. *Wifi drops at payment* + *Double-click Pay*
-   always fails: a red **✕ Failed: Charged twice**.
+2. **Break it.** The page opens with *Wifi drops at payment* + *Double-click Pay* ticked and a
+   customer selected that this mix breaks, so pressing **Pay** gives a red
+   **✕ Failed: Charged twice**. Each customer has its own hidden setup, so the same mix does not
+   break every customer: one with offline payments turned off "holds up". The box at the bottom
+   of the trouble list says, before you pay, whether the mix will trigger a bug for this customer.
+   **Shuffle customers** always lands on one that breaks.
+   *VPN switches IP mid-payment* on its own also charges twice for a customer with offline
+   payments: the app loses the answer and re-sends with a fresh key. The same fix stops both.
+   With *Double-click Pay* as well, it charges 3 times, and the result says so.
 3. **File it.** Under *Escalate to Jira*, choose **Support (SUP)** and press **File in Jira**.
    This creates SUP-1.
 4. **Reproduce it.** Press **Open SUP-1 and press Reproduce**, then **Reproduce**. The capsule
@@ -64,16 +70,20 @@ If 5173 is taken (an older preview still running), pick another port:
 
 ### Sign-off board (http://localhost:5180/board)
 
-6. **Sign off.** Pull request #7 (Uma's fix for *Charged twice*) touches code that the Billing
-   and Customer Portal teams depend on, so the merge is blocked: red
-   "Sign-off required from BILLING, PORTAL". Columns: Uma (author, cannot sign), Bea (Billing
+6. **Sign off.** The board waits until a *Charged twice* ticket is filed in the Demo Lab (it
+   checks every 3 seconds; start `npm run demo:preview` first). Then pull request #7, Jamie's fix
+   for that ticket (for example `fix/SUP-1-charged-twice`), appears. If several are filed, it
+   follows the newest one you pressed Reproduce on. Press **Refresh** after signing: the merge
+   bar at the top only updates then. It touches code that the
+   Billing and Customer Portal teams depend on, so the merge is blocked: red
+   "Sign-off required from BILLING, PORTAL". Columns: Jamie (author, cannot sign), Bea (Billing
    team), Bo (Billing lead), Pia (Portal lead).
    - Bea or Bo signs for **BILLING**, Pia signs for **PORTAL**. The bar turns green
      **✓ Merge allowed**.
    - **Remove Bea from Billing team**, then **Refresh**: if Bea had signed, her signature no
      longer counts because signers are re-checked against the live team at merge time. Bo must
      sign.
-   - **Uma pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
+   - **Jamie pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
      merge is blocked until both teams sign again.
 
 ### Back to the Demo Lab
@@ -132,7 +142,7 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 869 pass, 0 fail (`npm test`).
+- **Tests:** 871 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 

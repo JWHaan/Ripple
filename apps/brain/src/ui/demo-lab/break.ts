@@ -20,6 +20,8 @@ const SURPRISES: readonly (readonly FaultId[])[] = [
   ['wifi_drop_at_payment', 'slow_card_network', 'currency_switch'],
   ['expired_coupon', 'slow_card_network'],
   ['double_click_pay', 'currency_switch'],
+  ['vpn_ip_switch'],
+  ['vpn_ip_switch', 'expired_coupon'],
 ];
 
 export interface BreakHost {
@@ -87,6 +89,15 @@ function sample<T>(items: readonly T[], seed: number, count: number): T[] {
   return picked;
 }
 
+/** The mix the page opens with (Wifi drop + Double-click): the customers it breaks are preselected. */
+const DEFAULT_FAULTS: readonly FaultId[] = BUGS[0]?.faults ?? [];
+const breaksByDefault = (t: Tenant): boolean => predict(t, DEFAULT_FAULTS).length > 0;
+
+/** The result card's heading: "Charged twice" names the bug, but say 3 times when it was 3. */
+function resultTitle(bug: BugId, charges: number): string {
+  return bug === 'PAY-1' && charges > 2 ? `Charged ${charges} times` : bugInfo(bug).title;
+}
+
 /** The customer list, the picked customer and the trouble survive a trip to the ticket and back. */
 const SAVED = 'reprobase.break-the-store';
 
@@ -118,7 +129,7 @@ function writeSaved(saved: Saved): void {
 
 export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; load(): Promise<void>; steps(): HTMLElement } {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const state: State = { view: null, notice: null, shipping: false, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: ['wifi_drop_at_payment', 'double_click_pay'], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
+  const state: State = { view: null, notice: null, shipping: false, failed: false, seed: 1 + Math.floor(random() * 999_999), tenantId: '', faults: [...DEFAULT_FAULTS], mystery: false, phase: 'setup', recording: null, shown: 0, filing: false, filed: null };
   let timer: ReturnType<typeof setInterval> | undefined;
 
   const saved = readSaved();
@@ -143,11 +154,23 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const view = state.view;
     if (view === null) return [];
     const all = view.customers.flatMap((c): Tenant[] => (c.checkout === undefined ? [] : [{ id: c.id, name: c.label, plan: c.plan, ...c.checkout }]));
-    return sample(all, state.seed, SHOWN);
+    const shown = sample(all, state.seed, SHOWN);
+    // Most customers are not exposed to a given bug, so a random five can hold none that break.
+    // Swap one in, so a judge who presses Pay with the default mix always has something to see.
+    if (!shown.some(breaksByDefault)) {
+      const exposed = all.filter(breaksByDefault);
+      const swap = exposed[state.seed % Math.max(exposed.length, 1)];
+      if (swap !== undefined) shown[shown.length - 1] = swap;
+    }
+    return shown;
   };
   const tenant = (): Tenant | undefined => {
     const shown = customers();
-    return shown.find((c) => c.id === state.tenantId) ?? shown[0];
+    // Until the judge picks one, select a customer the current mix breaks (or the default mix does).
+    return shown.find((c) => c.id === state.tenantId)
+      ?? shown.find((c) => predict(c, state.faults).length > 0)
+      ?? shown.find(breaksByDefault)
+      ?? shown[0];
   };
 
   // ---- actions ---------------------------------------------------------------------------------
@@ -159,7 +182,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     if (busy()) return;
     const seed = 1 + Math.floor(random() * 999_999);
     Object.assign(state, { ...resetRun(), seed, tenantId: '' });
-    set({ tenantId: customers()[0]?.id ?? '' });
+    set({ tenantId: tenant()?.id ?? '' });
   };
   const toggleFault = (id: FaultId): void => {
     if (busy()) return;
@@ -299,7 +322,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
   const result = (rec: SessionRecording, t: Tenant): HTMLElement => {
     const bug = rec.outcome.bugs[0];
     const names = FAULTS.filter((f) => rec.faults.includes(f.id)).map((f) => f.short);
-    const parts: Child[] = [h('strong', { text: bug === undefined ? 'It held up' : bugInfo(bug).title }), h('p', { text: rec.outcome.symptom })];
+    const parts: Child[] = [h('strong', { text: bug === undefined ? 'It held up' : resultTitle(bug, rec.outcome.observed.charges.length) }), h('p', { text: rec.outcome.symptom })];
     const caught = bug === undefined ? predict(t, rec.faults)[0] : undefined;
     const fix = caught === undefined ? undefined : fixedBy(caught);
     if (caught !== undefined && fix !== undefined) parts.push(h('p', { className: 'fixed-note', text: `On 1.4 this mix would have been “${bugInfo(caught).title}”. The fix from ${fix.issueKey} is live, so it went through. Reset the store to bring the bug back.` }));
@@ -346,7 +369,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const hint = hide
       ? { kicker: 'Mystery mix', text: 'Two or three hidden troubles. It might break, it might not.', loud: true }
       : first !== undefined
-        ? { kicker: 'This mix will trigger', text: bugInfo(first).title, loud: true }
+        ? { kicker: 'This mix will trigger', text: resultTitle(first, first === 'PAY-1' ? runSession({ tenant: t, faults: state.faults, seed: state.seed, build: 'buggy', patched: patched() }).outcome.observed.charges.length : 0), loud: true }
         : unfixed !== undefined && fix !== undefined
           ? { kicker: `Fixed by ${fix.issueKey}`, text: `${bugInfo(unfixed).title} no longer happens on ${state.view?.live.build ?? ''}`, loud: false }
         : spared !== undefined
@@ -466,7 +489,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
         if (view === null && !first) return;
         state.view = view;
         state.failed = view === null;
-        if (first && !customers().some((c) => c.id === state.tenantId)) state.tenantId = customers()[0]?.id ?? '';
+        if (first && !customers().some((c) => c.id === state.tenantId)) state.tenantId = tenant()?.id ?? '';
       } catch {
         state.failed = true;
       }

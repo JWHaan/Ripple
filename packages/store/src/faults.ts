@@ -15,6 +15,7 @@ export const FAULTS: readonly FaultInfo[] = [
   { id: 'expired_coupon', label: 'Use an expired coupon', short: 'Expired coupon', hint: 'FALL24 instead of WINTER25' },
   { id: 'double_click_pay', label: 'Double-click Pay', short: 'Double-click', hint: 'Second click 180 ms after the first' },
   { id: 'slow_card_network', label: 'Slow card network', short: 'Slow card network', hint: 'Card processor answers in 9 s' },
+  { id: 'vpn_ip_switch', label: 'VPN switches IP mid-payment', short: 'VPN IP switch', hint: 'Connection resets 150 ms after Pay, back on a new IP 0.8 s later' },
 ];
 
 export interface BugInfo {
@@ -46,9 +47,12 @@ export function predict(tenant: Tenant, faults: readonly FaultId[], patched: rea
   const has = (f: FaultId): boolean => faults.includes(f);
   const queued = tenant.flags.offline_queue && has('wifi_drop_at_payment');
   const charged = !has('wifi_drop_at_payment') || tenant.flags.offline_queue;
+  // A VPN switch while Pay is in flight: the app never hears the answer and re-sends from the
+  // offline queue. Behind a wifi drop nothing is in flight yet; with a slow card the resend hits the lock.
+  const resent = tenant.flags.offline_queue && has('vpn_ip_switch') && !has('wifi_drop_at_payment') && !has('slow_card_network');
   const bugs: BugId[] = [];
   // With a slow network the second queued send hits the payment lock: one charge, not two.
-  if (queued && has('double_click_pay') && !has('slow_card_network')) bugs.push('PAY-1');
+  if ((queued && has('double_click_pay') && !has('slow_card_network')) || resent) bugs.push('PAY-1');
   if (charged && tenant.flags.multi_currency && has('expired_coupon') && has('currency_switch')) bugs.push('PAY-2');
   if (queued && has('slow_card_network')) bugs.push('PAY-3');
   // A shipped fix takes its bug away and changes nothing else (store.test.ts holds this).
@@ -61,5 +65,6 @@ export function sparedBecause(tenant: Tenant, faults: readonly FaultId[]): strin
     if (!bug.faults.every((f) => faults.includes(f))) continue;
     if (!tenant.flags[bug.flag]) return bug.flag === 'offline_queue' ? 'This customer has offline payments turned off, so nothing was queued.' : 'This customer has a single currency, so there was no currency picker to switch.';
   }
+  if (faults.includes('vpn_ip_switch') && !tenant.flags.offline_queue) return 'This customer has offline payments turned off, so the app did not re-send the payment after the VPN switch.';
   return undefined;
 }

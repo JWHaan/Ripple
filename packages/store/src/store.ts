@@ -10,6 +10,8 @@
  * - PAY-2 Wrong total. Switching currency recomputes the discount from the last coupon answer
  *   without checking that the coupon was valid, so an expired coupon comes back.
  *   Needs: flag multi_currency, an expired coupon, a currency switch after it, and Pay.
+ *   A VPN switching IP while Pay is in flight does the same: the app loses the answer, queues a
+ *   re-send, and the re-send gets a fresh key. Needs: flag offline_queue and an IP change in flight.
  * - PAY-3 Stuck on Processing. Queued payments never subscribe to the payment push, so when
  *   the card network outlasts the client's timeout nobody hears that the charge went through.
  *   Needs: flag offline_queue, a network drop, a slow card network, and Pay.
@@ -117,6 +119,7 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
   const queue: PaymentRequest[] = [];
   let flushing = false;
   let sendCount = 0;
+  let inFlight: { readonly req: PaymentRequest; readonly doneAt: number } | undefined;
 
   // Server
   let latencyMs: number = TIMING.normalLatencyMs;
@@ -147,6 +150,7 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
     }
     const doneAt = now + latencyMs;
     lockedUntil = doneAt;
+    inFlight = { req, doneAt };
     let answered = false;
     later(doneAt, () => {
       if (keysCharged.has(req.key)) {
@@ -242,6 +246,23 @@ export function replay(inputs: readonly InputEvent[], ctx: ReplayContext): Repla
         });
       } else if (e.name === 'card_latency') {
         latencyMs = ms;
+      } else if (e.name === 'ip_change') {
+        // The VPN moves to a new IP: open connections reset and the app is offline until it reconnects.
+        const lost = inFlight !== undefined && now < inFlight.doneAt && !offlineAt(now) ? inFlight.req : undefined;
+        offlineUntil = Math.max(offlineUntil, now + ms);
+        emit('state', 'connection reset: new IP', { inFlight: lost !== undefined });
+        if (lost !== undefined && flags.offline_queue) {
+          // The answer is lost, so the app queues the payment again. Fixed builds keep its key.
+          const key = doubleCharge ? `k${sendCount + queue.length + 1}` : lost.key;
+          queue.push({ ...lost, key, subscribed: !unsubscribedQueue });
+          emit('state', 'offline: payment queued', { queued: queue.length, resend: true });
+        }
+        const back = offlineUntil;
+        later(back, () => {
+          if (now < offlineUntil) return;
+          emit('state', 'network back', {});
+          flush();
+        });
       }
       return;
     }

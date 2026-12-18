@@ -24,7 +24,7 @@ export interface SessionRequest {
 /** Total events in a recording land in this range, chosen by the seed. */
 export const EVENT_COUNT = { min: 34, max: 42 } as const;
 
-export const PAY_TIMING = { dropBeforePayMs: 300, dropMs: 2_400, doubleClickGapMs: 180, latencyBeforePayMs: 1_500, slowCardMs: 9_000 } as const;
+export const PAY_TIMING = { dropBeforePayMs: 300, dropMs: 2_400, doubleClickGapMs: 180, latencyBeforePayMs: 1_500, slowCardMs: 9_000, vpnAfterPayMs: 150, vpnReconnectMs: 800 } as const;
 
 type Raw = Omit<InputEvent, 'id' | 'seq'>;
 
@@ -109,6 +109,7 @@ function inputsFor(tenant: Tenant, faults: readonly FaultId[], seed: number, bui
   if (has('slow_card_network')) out.push({ atMs: payAt - PAY_TIMING.latencyBeforePayMs, kind: 'fault', name: 'card_latency', data: { ms: PAY_TIMING.slowCardMs }, causedBy: 'slow_card_network', derived: false });
   if (has('wifi_drop_at_payment')) out.push({ atMs: payAt - PAY_TIMING.dropBeforePayMs, kind: 'fault', name: 'network_drop', data: { ms: PAY_TIMING.dropMs }, causedBy: 'wifi_drop_at_payment', derived: false });
   out.push({ atMs: payAt, kind: 'ui', name: 'click', target: 'button#pay', data: {}, derived: false });
+  if (has('vpn_ip_switch')) out.push({ atMs: payAt + PAY_TIMING.vpnAfterPayMs, kind: 'fault', name: 'ip_change', data: { ms: PAY_TIMING.vpnReconnectMs }, causedBy: 'vpn_ip_switch', derived: false });
   if (has('double_click_pay')) out.push({ atMs: payAt + PAY_TIMING.doubleClickGapMs, kind: 'ui', name: 'click', target: 'button#pay', data: {}, causedBy: 'double_click_pay', derived: false });
 
   // After Pay the customer waits and fidgets; spread the rest over the next 12 seconds.
