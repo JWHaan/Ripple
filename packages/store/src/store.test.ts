@@ -166,3 +166,12 @@ test('each bug comes down to one account setting and three actions, and each one
 test('the fault menu lists every fault once', () => {
   assert.deepEqual(FAULTS.map((f) => f.id), [...FAULT_IDS]);
 });
+
+test('a VPN switch during a wifi drop comes back online once, not twice at the same moment', () => {
+  const tenant = tenantWith(true, false);
+  for (let seed = 1; seed <= 40; seed++) {
+    const rec = runSession({ tenant, faults: ['wifi_drop_at_payment', 'vpn_ip_switch'], seed, build: 'buggy' });
+    const back = rec.events.filter((e) => e.name === 'network back').map((e) => e.atMs);
+    assert.equal(new Set(back).size, back.length, `seed ${seed}: network back at ${back.join(', ')}`);
+  }
+});

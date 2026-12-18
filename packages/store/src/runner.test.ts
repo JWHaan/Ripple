@@ -56,6 +56,19 @@ test('a healthy store passes on both builds even with every trigger on', () => {
   }
 });
 
+test('a trouble this runner does not know fails the run instead of being skipped', () => {
+  const healthy = store.baseline('growth');
+  if (healthy === null || healthy instanceof Promise) throw new Error('growth');
+  const future = { ...healthy, conditions: [...healthy.conditions, { ...healthy.conditions.find((c) => c.kind === 'trigger')!, id: 'trigger:solar_flare' as never, value: true }] };
+  for (const build of ['1.4', '1.5']) {
+    const outcome = payInvoice(future, build);
+    assert.equal(outcome.ok, false, build);
+    if (!outcome.ok) assert.equal(outcome.failure.errorClass, 'UnknownTrigger');
+  }
+  const off = { ...future, conditions: future.conditions.map((c) => (c.id === 'trigger:solar_flare' ? { ...c, value: false } : c)) };
+  assert.deepEqual(payInvoice(off, '1.4'), { ok: true }, 'an unknown trouble that is off changes nothing');
+});
+
 test('every planted checkout bug shrinks to one hidden setting plus its two triggers, proven and fixed on 1.5', async () => {
   const want: Record<BugId, (flag: string) => string[]> = {
     'PAY-1': (flag) => [flag, triggerId('double_click_pay'), triggerId('wifi_drop_at_payment')].sort(),

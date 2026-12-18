@@ -167,8 +167,9 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
   const tenant = (): Tenant | undefined => {
     const shown = customers();
     // Until the judge picks one, select a customer the current mix breaks (or the default mix does).
+    // Not for a mystery mix: picking a customer it breaks would give away "it might not".
     return shown.find((c) => c.id === state.tenantId)
-      ?? shown.find((c) => predict(c, state.faults).length > 0)
+      ?? (state.mystery ? undefined : shown.find((c) => predict(c, state.faults).length > 0))
       ?? shown.find(breaksByDefault)
       ?? shown[0];
   };
@@ -367,7 +368,7 @@ export function createBreakTheStore(host: BreakHost): { render(): HTMLElement; l
     const fix = unfixed === undefined ? undefined : fixedBy(unfixed);
     const spared = sparedBecause(t, state.faults);
     const hint = hide
-      ? { kicker: 'Mystery mix', text: 'Two or three hidden troubles. It might break, it might not.', loud: true }
+      ? { kicker: 'Mystery mix', text: 'One to three hidden troubles. It might break, it might not.', loud: true }
       : first !== undefined
         ? { kicker: 'This mix will trigger', text: resultTitle(first, first === 'PAY-1' ? runSession({ tenant: t, faults: state.faults, seed: state.seed, build: 'buggy', patched: patched() }).outcome.observed.charges.length : 0), loud: true }
         : unfixed !== undefined && fix !== undefined

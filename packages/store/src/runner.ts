@@ -107,7 +107,12 @@ function stateOf(tenant: RawTenant, offlineFor: string | null, triggers: Readonl
 export function payInvoice(state: CustomerState, build: string): Outcome {
   const parsed = parseBuild(build);
   if (parsed === null) return { ok: false, failure: { errorClass: 'UnknownBuild', message: `No Ledgerly build ${build}`, frames: [] } };
-  const faults = state.conditions.flatMap((c) => (c.kind === 'trigger' && c.value === true ? [FAULT_BY_TRIGGER.get(c.id)] : [])).filter((f): f is FaultId => f !== undefined);
+  const on = state.conditions.filter((c) => c.kind === 'trigger' && c.value === true);
+  // A trouble this runner does not know must fail, not be skipped: replaying without it could pass a
+  // capsule on a build that still has the bug, and let a wrong fix through as passing.
+  const unknown = on.filter((c) => !FAULT_BY_TRIGGER.has(c.id)).map((c) => c.id);
+  if (unknown.length > 0) return { ok: false, failure: { errorClass: 'UnknownTrigger', message: `This runner cannot replay ${unknown.join(', ')}; update reprobase`, frames: [] } };
+  const faults = on.map((c) => FAULT_BY_TRIGGER.get(c.id)).filter((f): f is FaultId => f !== undefined);
   // The outcome never depends on the seed (store.test.ts), so any fixed seed will do.
   const outcome = runSession({ tenant: tenantFromState(state), faults, seed: 4127, build: parsed.variant, patched: parsed.patched }).outcome;
   const bug = outcome.bugs[0];
