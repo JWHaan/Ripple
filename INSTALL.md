@@ -173,12 +173,16 @@ Anything else: open an issue at <https://github.com/JWHaan/Ripple/issues>.
 
 ### Without a Jira site
 
-Developers can run the same Demo Lab against an in-memory Jira on their own machine (Node 24):
+Anyone can run the same Demo Lab, and the sign-off board, against an in-memory Jira and Bitbucket
+on their own machine. Needs Node 24 or newer; on an older Node the commands below stop and say so.
 
 ```bash
-npm install
-npm run demo:preview   # then open http://localhost:5173/demo-lab/
+npm ci
+npm run demo   # then open http://localhost:5173/demo-lab/ and http://localhost:5180/board
 ```
+
+`npm run demo` starts both previews and prints their addresses; Ctrl+C stops both. The full
+click-through is in [docs/run-the-demo.md](docs/run-the-demo.md).
 
 Locally the developer's side is a real terminal step. After pressing Reproduce on a ticket, run
 this in a second terminal:
@@ -188,7 +192,8 @@ npm run demo:fix -- SUP-1
 ```
 
 It runs the `reprobase` CLI on the ticket's capsule against the code at this checkout. When the
-capsule passes, the fix ships to the preview store, and the same order stops breaking until you
-reset. `npm run demo:fix -- SUP-1 --build 1.4` shows the capsule still failing on the old code,
-and nothing ships.
-
+capsule passes and **Alex (lead engineer, code owner)** is signed in on the Demo Lab (the default),
+the fix ships to the preview store, and the same order stops breaking until you reset. Signed in
+as Jamie, it shows the capsule passing and refuses to ship: only the code owner can.
+`npm run demo:fix -- SUP-1 --build 1.4` shows the capsule still failing on the old code, and
+nothing ships.

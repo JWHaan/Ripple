@@ -1,7 +1,7 @@
 # Reprobase, on Ripple
 
 ![Forge production](https://img.shields.io/badge/Forge%20production-Brain%202.3.0%20%C2%B7%20Gate%203.0.0-0052CC)
-![Unit tests](https://img.shields.io/badge/unit%20tests-871%2F871%20passing-2EA44F)
+![Unit tests](https://img.shields.io/badge/unit%20tests-873%2F873%20passing-2EA44F)
 ![Verification battery](https://img.shields.io/badge/verification%20battery-184%2F184%20passing-2EA44F)
 ![Adversarial stress](https://img.shields.io/badge/adversarial%20stress-128%2F128%20passing-2EA44F)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
@@ -26,7 +26,7 @@ No LLM output is read on the merge path.
 |---|---|
 | **Judging Reprobase** | [Jira only, about 3 minutes](INSTALL.md#reprobase-jira-only-about-3-minutes): install Ripple Brain, open **Apps → Reprobase Demo Lab**, break the store. The production install links have included Reprobase since 17 Dec; the [sandbox](#sandbox-access) has it set up already |
 | **Judge quickstart** | [INSTALL.md](INSTALL.md): two installs, one pairing paste, one test pull request |
-| **Run the whole demo locally** | [docs/run-the-demo.md](docs/run-the-demo.md): Demo Lab, engineer roles, the sign-off board, dev tunnels, what is done and what is not |
+| **Run the whole demo locally** | Node 24, then `npm ci && npm run demo`. Walkthrough in [docs/run-the-demo.md](docs/run-the-demo.md): Demo Lab, engineer roles, the sign-off board, dev tunnels, what is done and what is not |
 | **Install Ripple Brain (Jira)** | [Production install link](https://developer.atlassian.com/console/install/439e8084-83f3-4a9c-ac2f-fd37ade55231?signature=AYABeFhS2%2Fy24SMLkwPoaIUpb0oAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBa93wtjQe6H6uiOjcm3e1GwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDFEiwjqnVtsWc15pNgIBEIA7Pii3gqtsikamIQvcjdyXZ74rMUEZjPG1ZD6TcV0Qo5MGEMq8bXmoT5bkl%2Fd0n61n6QfVySDMvlcZq%2FcAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGo7XOXSGS2eiEzlZM88nH0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMTJOi29D0nrFUQOOHAgEQgDvfbZLiULzDG1qVvb4Ef5PRQxRatv8VP8cegh0UAHlopLZk2Ah34zNTT5GJ4ms48tR8y6QoHvBYrIiYdAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARYwfjfl4LxcXljzr5ABGJMAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwwQ5aph5deU7akEgECARCAO1Th9wJPmL7k1VCJxXkUm56iGo%2Fx1NZTIYoT%2BU%2FJ8RWqZU1offIaFSw6VVQYncLlyfRWpIh5MNrNbb3oAgAAAAAMAAAQAAAAAAAAAAAAAAAAAD2uoCBzjWW04brlQ%2BMYXwT%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKjZufjgaqJVb3Embvh%2FpNxT7zqtScQz9gQOyPLt6dJ6QALxO86Ucy9gJp3YIhp5q7d573OJBlJQFUJhJ7DUd5%2FJ60%3D&product=jira) |
 | **Install Ripple Gate (Bitbucket)** | [Production install link](https://developer.atlassian.com/console/install/0714660c-88e4-4b45-970c-3d0e586e0e16?signature=AYABeH%2B4zdN3x5NrUOZLPSt%2BJuMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBmaMTupMMXtMzCWS6kw730wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDEF9vKfcU8YZauVMMAIBEIA7EaJ7W%2B%2FF6EH0HjWc5i2HaNoC9XKrGkiZzWwHykWOxc7adKReaMf8LqZr3aWJmAXLMcgecs86rsjtH98AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH3YyiRNYRujcEt26C%2FGxC0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMr72fyjPO1oCRfhcrAgEQgDt4KeiaBBNX9cRUpGzU%2BKejI6Wjhom3fAkmVJw1ryaj3zin7YwSSxWgla%2BO62oMM%2BZ13N2jwHCiRK9F7gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAQn0AHBdmnxVOPR0UrSZqncAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAz6qx7JagK75uOuVk4CARCAOz8q2qTMhx8MUcxAQUXzs7uyWhThXMZgiz%2BewYU72teZladAbd%2FgGjQ5n4AmnZo7c7Jswrny0yha%2B36VAgAAAAAMAAAQAAAAAAAAAAAAAAAAALye88aITVHww53MwnpKyKf%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJjn1HJdkA8U1NHivbK8WoaJ3IWbacd629TN2OIxXb7cnZRJTyr57yYiFxXHeDGO%2BUsAWL%2F38qAxCKj7s9lA4cOZts%3D&product=bitbucket) |
 | **Agent interface** | [docs/agents.md](docs/agents.md) |
@@ -468,7 +468,8 @@ Logic depends on the interfaces in `apps/*/src/ports.ts`; only `apps/*/src/forge
 Node 24 (pinned in `.nvmrc`; run `nvm use`) for both the toolchain and the Forge CLI, which supports 22.x and 24.x only.
 
 ```bash
-npm install
+npm ci
+npm run demo     # the local demo: Demo Lab on :5173, sign-off board on :5180 (Ctrl+C stops both)
 npm run verify   # contracts build, typecheck, unit tests, verification battery, adversarial suites, no-any, scope boundary, bundle
 ```
 

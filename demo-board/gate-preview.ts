@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseCommitSha, type CommitSha, type RosterMember } from '@ripple/contracts';
 import { person, space, team } from '../apps/brain/src/testing/fakes.ts';
@@ -73,14 +74,24 @@ brain.graph.members.set(BILLING_TEAM.teamAri, [BO, BEA]);
 brain.graph.spaceTeams.set(space('PORTAL'), [team('portal', 'Portal')]);
 brain.graph.members.set(team('portal', 'Portal').teamAri, [PIA]);
 
-const sha = (d: string) => parseCommitSha(d.repeat(40)) as CommitSha;
+// Every head is new: a sign-off is bound to its commit, so a head never seen before has none.
+let heads = 0;
+const nextSha = () => parseCommitSha(createHash('sha1').update(`ledgerly-pay fix ${++heads}`).digest('hex')) as CommitSha;
+const FIRST_FIX = ['  return `${invoice.id}:${invoice.attempt}`;'];
 async function push(head: CommitSha) {
   gate.bitbucket.headSha = head;
   await evaluateMergeCheck(gateDeps, checkEvent);
   for (const job of brain.queue.jobs.splice(0)) await runAnalysisJob(brainDeps, job);
   gate.clock.now = new Date(gate.clock.now.getTime() + 1000);
 }
-await push(sha('a'));
+await push(nextSha());
+
+/** A new ticket is a new pull request: a fresh head (no sign-offs yet) and the teams as they started. */
+async function freshPullRequest() {
+  brain.graph.members.set(BILLING_TEAM.teamAri, [BO, BEA]);
+  gate.bitbucket.diff = diff(FIRST_FIX);
+  await push(nextSha());
+}
 
 const json = (res: ServerResponse, body: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 const read = (req: IncomingMessage) => new Promise<Record<string, unknown>>((ok) => { let s = ''; req.on('data', (c) => (s += c)); req.on('end', () => ok(s ? JSON.parse(s) : {})); });
@@ -100,14 +111,18 @@ createServer(async (req, res) => {
     if (url.pathname === '/ctl/lab') {
       const before = current.ticket?.issueKey ?? null;
       current = await labState();
-      return json(res, { ...current, changed: (current.ticket?.issueKey ?? null) !== before, demoLab: `${DEMO_LAB}/demo-lab/` });
+      const after = current.ticket?.issueKey ?? null;
+      // Following another ticket (a video retake files SUP-2 after SUP-1 was signed) must not carry
+      // SUP-1's signatures over: they were for a different fix.
+      if (after !== before && before !== null && after !== null) await freshPullRequest();
+      return json(res, { ...current, changed: after !== before, demoLab: `${DEMO_LAB}/demo-lab/` });
     }
     if (url.pathname === '/ctl/merge') {
       const o = await evaluateMergeCheck(gateDeps, checkEvent);
       return json(res, { ...toMergeCheckResponse(o), head: gate.bitbucket.headSha });
     }
     if (url.pathname === '/ctl/remove-bea') { brain.graph.members.set(BILLING_TEAM.teamAri, [BO]); return json(res, { ok: true }); }
-    if (url.pathname === '/ctl/push') { gate.bitbucket.diff = diff(['  return `${invoice.id}:${invoice.attempt}`;', '  // keyed per attempt, not per click']); await push(sha('b')); return json(res, { ok: true }); }
+    if (url.pathname === '/ctl/push') { gate.bitbucket.diff = diff(['  return `${invoice.id}:${invoice.attempt}`;', '  // keyed per attempt, not per click']); await push(nextSha()); return json(res, { ok: true }); }
     if (url.pathname.startsWith('/panel/')) {
       const rel = url.pathname.slice('/panel/'.length) || 'index.html';
       const type = rel.endsWith('.js') ? 'text/javascript' : rel.endsWith('.css') ? 'text/css' : 'text/html';

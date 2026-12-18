@@ -13,13 +13,10 @@ an honest list of what is done and what is not. Written for `main`.
 
 ## 1. Set up (once)
 
-Needs Node 24 or newer.
+Needs Node 24 or newer (`node -v`). On an older Node, `npm ci` and `npm run demo` stop and say so.
 
 ```bash
-node -v                      # must print v24.x or newer
 npm ci
-npm run build
-npm test                     # expect: 871 pass, 0 fail
 ```
 
 If `node -v` crashes with `Library not loaded: libsimdjson...`, Homebrew upgraded a library under
@@ -29,20 +26,28 @@ the default `node`. Either run `brew reinstall node`, or use the Node 24 keg for
 export PATH=/opt/homebrew/opt/node@24/bin:$PATH
 ```
 
-## 2. Start the two local previews
+Optional: `npm run build && npm test` runs the unit tests (expect: 873 pass, 0 fail).
 
-Each runs in its own terminal and keeps running. Both keep their state in memory only.
-
-```bash
-npm run demo:preview         # Demo Lab on http://localhost:5173/demo-lab/
-```
+## 2. Start the demo
 
 ```bash
-npm run demo:board           # builds the panel, then the board on http://localhost:5180/board
+npm run demo
 ```
+
+One command builds what it needs and starts both previews, then prints:
+
+```
+  Ripple demo is running:
+    Demo Lab        http://localhost:5173/demo-lab/
+    Sign-off board  http://localhost:5180/board
+```
+
+Both keep their state in memory only. **Ctrl+C** stops both.
 
 If 5173 is taken (an older preview still running), pick another port:
-`PORT=5174 npm run demo:preview`. `npm run demo:fix` then needs the same `PORT`.
+`PORT=5174 npm run demo`. `npm run demo:fix` then needs the same `PORT`.
+You can also start them one at a time, each in its own terminal: `npm run build`, then
+`npm run demo:preview` and `npm run demo:board`.
 
 ## 3. The click-through
 
@@ -54,7 +59,8 @@ If 5173 is taken (an older preview still running), pick another port:
    **✕ Failed: Charged twice**. Each customer has its own hidden setup, so the same mix does not
    break every customer: one with offline payments turned off "holds up". The box at the bottom
    of the trouble list says, before you pay, whether the mix will trigger a bug for this customer.
-   **Shuffle customers** always lands on one that breaks.
+   **Shuffle customers** always shows at least one customer that the default mix (Wifi drop +
+   Double-click) breaks, and selects one your current mix breaks when the five shown include one.
    *VPN switches IP mid-payment* on its own also charges twice for a customer with offline
    payments: the app loses the answer and re-sends with a fresh key. The same fix stops both.
    With *Double-click Pay* as well, it charges 3 times, and the result says so.
@@ -71,7 +77,7 @@ If 5173 is taken (an older preview still running), pick another port:
 ### Sign-off board (http://localhost:5180/board)
 
 6. **Sign off.** The board waits until a *Charged twice* ticket is filed in the Demo Lab (it
-   checks every 3 seconds; start `npm run demo:preview` first). Then pull request #7, Jamie's fix
+   checks every 3 seconds). Filing another one (a retake) starts the pull request over: a new commit, no sign-offs, Bea back on the Billing team. Then pull request #7, Jamie's fix
    for that ticket (for example `fix/SUP-1-charged-twice`), appears. If several are filed, it
    follows the newest one you pressed Reproduce on. Press **Refresh** after signing: the merge
    bar at the top only updates then. It touches code that the
@@ -81,8 +87,9 @@ If 5173 is taken (an older preview still running), pick another port:
    - Bea or Bo signs for **BILLING**, Pia signs for **PORTAL**. The bar turns green
      **✓ Merge allowed**.
    - **Remove Bea from Billing team**, then **Refresh**: if Bea had signed, her signature no
-     longer counts because signers are re-checked against the live team at merge time. Bo must
-     sign.
+     longer counts because signers are re-checked against the live team at merge time
+     (SIGNER_REVOKED). A revoked sign-off stays on that commit, so Bo cannot sign it: press
+     **Jamie pushes a new commit**, then Bo signs for Billing and Pia for Portal again.
    - **Jamie pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
      merge is blocked until both teams sign again.
 
@@ -99,8 +106,8 @@ If 5173 is taken (an older preview still running), pick another port:
 |---|---|
 | The store (bring the bugs back) | **Reset store to 1.4** on the production strip. It appears only once a fix has shipped. |
 | Tickets, so Reproduce runs again | **Reset demo** in the *Demo issues* card on the Demo Lab page. It clears every capsule and takes shipped fixes out; it deletes no Jira issue. |
-| Everything in the Demo Lab | Stop `npm run demo:preview` and start it again. A page reload does not reset it. |
-| The sign-off board | Stop `npm run demo:board` and start it again. There is no reset button. |
+| Everything in the Demo Lab | Stop `npm run demo` (Ctrl+C) and start it again. A page reload does not reset it. |
+| The sign-off board | File and reproduce a new *Charged twice* ticket in the Demo Lab: the board starts the pull request over. Or restart `npm run demo`. |
 
 "It held up" means that payment did not hit a bug: either the trouble mix does not trigger one
 for this customer (each customer has its own hidden setup), or the fix for it has shipped.
@@ -120,7 +127,7 @@ cd apps/gate  && npm run build && npx forge tunnel -e development
 Start the second tunnel only once the first prints `Listening for requests`: started together,
 they race for the Custom UI port (`EADDRINUSE :::8000`). Note that `npm run build` in
 `apps/brain` clears `apps/brain/dist`, including the Demo Lab preview's files: restart
-`npm run demo:preview` afterwards. In Jira, open **Apps → Reprobase Demo Lab**.
+`npm run demo` afterwards. In Jira, open **Apps → Reprobase Demo Lab**.
 
 Never use the production environment for this, and never `forge deploy` without
 `-e development`.
@@ -142,7 +149,7 @@ Never use the production environment for this, and never `forge deploy` without
   green with ✓ when they pass and red with ✕ when they fail.
 - **Sign-off board (`demo-board/`):** the real Gate panel in four columns with in-memory
   Bitbucket and Jira, for showing the sign-off rules without a real workspace.
-- **Tests:** 871 pass, 0 fail (`npm test`).
+- **Tests:** 873 pass, 0 fail (`npm test`).
 
 ## 7. What is not done
 
