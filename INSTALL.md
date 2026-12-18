@@ -110,7 +110,7 @@ Optional, on the same Jira page under **Override settings**:
 | `BLOCKED: UNVERIFIABLE_DOWNSTREAM_OWNER` | No team or lead could be verified for a downstream project | Link a team to the project, or set a project lead |
 | No consent card appears in one Jira project | That project lacks the configured issue type | Add the issue type to the project, or change **Issue type** in Ripple's Jira settings |
 | Merge goes through despite a failing check | The check is not **Required** | Workspace settings → Custom merge checks → mark it **Required** |
-| A Bitbucket settings page returns 403 | The workspace has IP allowlisting | Use an allowed network, or add your address in the workspace's access controls |
+| A Bitbucket settings page returns 403 | The workspace has IP allowlisting | Judges can't change the allowlist: use the [sandbox](README.md#sandbox-access) instead, signed in with the judge login from the Devpost testing instructions |
 
 More detail: [README](README.md) · [Agent interface](docs/agents.md)
 
