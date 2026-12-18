@@ -87,8 +87,9 @@ You can also start them one at a time, each in its own terminal: `npm run build`
    - Bea or Bo signs for **BILLING**, Pia signs for **PORTAL**. The bar turns green
      **✓ Merge allowed**.
    - **Remove Bea from Billing team**, then **Refresh**: if Bea had signed, her signature no
-     longer counts because signers are re-checked against the live team at merge time. Bo must
-     sign.
+     longer counts because signers are re-checked against the live team at merge time
+     (SIGNER_REVOKED). A revoked sign-off stays on that commit, so Bo cannot sign it: press
+     **Jamie pushes a new commit**, then Bo signs for Billing and Pia for Portal again.
    - **Jamie pushes a new commit**, then **Refresh**: every sign-off is for the old commit, so the
      merge is blocked until both teams sign again.
 

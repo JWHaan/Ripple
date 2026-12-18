@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseCommitSha, type CommitSha, type RosterMember } from '@ripple/contracts';
 import { person, space, team } from '../apps/brain/src/testing/fakes.ts';
@@ -75,7 +76,7 @@ brain.graph.members.set(team('portal', 'Portal').teamAri, [PIA]);
 
 // Every head is new: a sign-off is bound to its commit, so a head never seen before has none.
 let heads = 0;
-const nextSha = () => parseCommitSha((++heads).toString(16).padStart(40, 'a')) as CommitSha;
+const nextSha = () => parseCommitSha(createHash('sha1').update(`ledgerly-pay fix ${++heads}`).digest('hex')) as CommitSha;
 const FIRST_FIX = ['  return `${invoice.id}:${invoice.attempt}`;'];
 async function push(head: CommitSha) {
   gate.bitbucket.headSha = head;
